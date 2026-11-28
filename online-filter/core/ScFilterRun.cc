@@ -33,7 +33,9 @@ bool ScFilterRun::Begin(const ScFilterOptions& options, std::uint64_t run, const
   if (!fPrescale.Configure(options.prescale, options.prescaleOffset, error)) return false;
   fParams = Parameters{};
   fConfig = ScPairConfig{};
+  fTriggerConfig = TriggerConfig{};
   if (options.kind == FilterKind::kSc && !BeginSc(options, run, error)) return false;
+  if (options.kind == FilterKind::kTrigger && !BeginTrigger(options, run, error)) return false;
   struct stat st;
   if (::stat(marksPath.c_str(), &st) == 0) {
     error = marksPath + " exists; outputs are never overwritten";
@@ -44,7 +46,7 @@ bool ScFilterRun::Begin(const ScFilterOptions& options, std::uint64_t run, const
     error = "cannot create " + marksPath;
     return false;
   }
-  fMarks << "# input_index\ttime_frame_id\toutput_index\treasons\tsc_counters\tfirst_module\tfirst_segment\n";
+  fMarks << "# input_index\ttime_frame_id\toutput_index\treasons\tsc_counters\tfirst_module\tfirst_segment\ttrigger_edges\n";
   return true;
 }
 
@@ -62,15 +64,35 @@ bool ScFilterRun::BeginSc(const ScFilterOptions& options, std::uint64_t run, std
   return true;
 }
 
+bool ScFilterRun::BeginTrigger(const ScFilterOptions& options, std::uint64_t run, std::string& error) {
+  if (!LoadParameters(options.param, run, fParams, error)) return false;
+  fTriggerConfig.b2ttDataType = static_cast<int>(fParams.settings.Integer("b2tt_data_type", 0, -1));
+  fTriggerConfig.segments = options.triggerSegments;
+  return fTrigger.Configure(fParams.detectors, fParams.channels, fTriggerConfig, error);
+}
+
 bool ScFilterRun::Process(const std::uint8_t* data, std::size_t size) {
   const std::uint64_t index = fCounts.received++;
   fCounts.bytesIn += size;
   std::string reasons;
   ScPairResult r;
+  TriggerResult t;
   std::uint32_t tfId = 0;
   if (size >= sizeof(::TimeFrame::Header)) tfId = reinterpret_cast<const ::TimeFrame::Header*>(data)->timeFrameId;
   if (fOptions.kind == FilterKind::kPrescale) {
     // The content is not read: a plain prescale keeps whatever it selects.
+  } else if (fOptions.kind == FilterKind::kTrigger) {
+    if (!nda::format::ParseTimeFrame(data, size, fView, fLastError)) {
+      ++fCounts.malformed;
+      reasons = "malformed";  // never drop what cannot be judged
+    } else {
+      t = fTrigger.Judge(fView);
+      fCounts.triggerEdges += t.edges;
+      if (t.pass) {
+        ++fCounts.triggerPass;
+        reasons = "trigger";
+      }
+    }
   } else if (!nda::format::ParseTimeFrame(data, size, fView, fLastError)) {
     ++fCounts.malformed;
     reasons = "malformed";  // never drop what cannot be judged
@@ -90,7 +112,7 @@ bool ScFilterRun::Process(const std::uint8_t* data, std::size_t size) {
   }
   if (reasons.empty()) return false;
   fMarks << index << '\t' << tfId << '\t' << fCounts.kept << '\t' << reasons << '\t' << r.counters << '\t' << r.module
-         << '\t' << r.segment << '\n';
+         << '\t' << r.segment << '\t' << t.edges << '\n';
   ++fCounts.kept;
   fCounts.bytesOut += size;
   return true;
@@ -110,6 +132,11 @@ std::string ScFilterRun::End(const std::vector<std::pair<std::string, std::strin
     js << ",\n  \"window_ns\": " << fConfig.windowNs << ",\n  \"tdc_lsb_ns\": " << fConfig.tdcLsbNs
      << ",\n  \"b2tt_data_type\": " << fConfig.b2ttDataType << ",\n  \"sc_counters\": " << fFilter.Counters().size()
      << ",\n  \"sc_channels\": " << fFilter.ChannelsUsed();
+  if (fOptions.kind == FilterKind::kTrigger) {
+    js << ",\n  \"trigger_channels\": " << fTrigger.ChannelsUsed() << ",\n  \"trigger_segments\": [";
+    for (std::size_t i = 0; i < fTriggerConfig.segments.size(); ++i) js << (i ? ", " : "") << fTriggerConfig.segments[i];
+    js << "]";
+  }
   js << ",\n  \"prescale_factor\": " << fPrescale.Factor()
      << ",\n  \"prescale_offset\": " << fPrescale.Offset();
   for (const auto& [k, v] : extra) js << ",\n  " << JsonString(k) << ": " << v;
@@ -121,6 +148,7 @@ std::string ScFilterRun::End(const std::vector<std::pair<std::string, std::strin
     first = false;
   }
   js << "},\n  \"prescaled\": " << c.prescaled << ",\n  \"prescale_only\": " << c.prescaleOnly
+     << ",\n  \"trigger_pass\": " << c.triggerPass << ",\n  \"trigger_leading_edges\": " << c.triggerEdges
      << ",\n  \"malformed_kept\": " << c.malformed << ",\n  \"sc_leading_edges\": " << c.scLeading
      << ",\n  \"bytes_in\": " << c.bytesIn << ",\n  \"bytes_out\": " << c.bytesOut << "\n}\n";
   return js.str();

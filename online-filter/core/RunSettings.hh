@@ -1,6 +1,7 @@
 // Per-run settings of the filter device, read from a small text file at every RUN so that the filter can be changed
 // between runs without restarting the session. One "key value" pair per line; '#' starts a comment:
-//   kind sc          sc (SC coincidence + prescale), prescale (prescale only) or off (nothing kept in the run)
+//   kind sc          sc (SC coincidence + prescale), trigger (E88 trigger + prescale), prescale (prescale only) or off
+//                    (nothing kept in the run)
 //   prescale 100     N >= 1, keep one time frame out of N regardless of its content
 // A missing key keeps the value given when the device started. This file depends on neither ROOT nor FairMQ.
 #pragma once
@@ -11,7 +12,7 @@
 namespace e88filter {
 
 struct RunSettings {
-  std::string kind;           // "sc", "prescale" or "off"
+  std::string kind;           // "sc", "trigger", "prescale" or "off"
   std::uint64_t prescale = 0;  // >= 1
 };
 

@@ -25,8 +25,8 @@ bool ReadRunSettings(const std::string& path, RunSettings& settings, std::string
       return false;
     }
     if (key == "kind") {
-      if (value != "sc" && value != "prescale" && value != "off") {
-        error = where + "kind must be sc, prescale or off";
+      if (value != "sc" && value != "prescale" && value != "trigger" && value != "off") {
+        error = where + "kind must be sc, prescale, trigger or off";
         return false;
       }
       out.kind = value;

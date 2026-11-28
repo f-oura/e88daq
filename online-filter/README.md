@@ -50,9 +50,31 @@ build/online-filter/bin/e88-sc-filter --input run000123.dat --output run000123_s
   - `OUTPUT.summary.json`: parameters used (path and SHA-256 of each file), window, prescale, and the counts
     (received, kept, `sc_pass`, `prescaled`, `prescale_only`, `malformed_kept`, SC leading edges, bytes).
 
+## Trigger filter (`e88-sc-filter --kind trigger`)
+
+A TF is kept when the E88 trigger has a leading edge in it: any channel of the detector definition's plane `TRIG` of module 0
+and layer 0 (in the 2026Nov parameters segment 0, Trigger PS OR A, and segment 1, Trigger PS OR B, so a hit of either keeps the
+TF). The prescaled triggers and the clocks (other layers of `TRIG`) are not the trigger. All front-end modules of the TF are
+read and no time window is applied; payload words of B2TT records are not read as TDC words. The unbiased prescale is mixed in
+as for the SC filter, so the filter without the trigger and this one are comparable on the same data.
+
+```bash
+build/online-filter/bin/e88-sc-filter --kind trigger --input run000123.dat --output run000123_trig.dat \
+    --prescale 100 --param <e88param>/2026nov/index.txt [--trigger-segments 0,1]
+```
+
+- `--trigger-segments LIST` limits the segments of the plane (default: every mapped segment); it must be in the plane.
+- A TF that has no trigger edge but its event in the next or previous TF is not seen (the same split as for the SC pair,
+  about the distance between the trigger and the SC mean time over the frame length).
+- When the parameters of the run have no mapped `TRIG` channel (the run series before the trigger was wired) the filter does
+  not start: the error says so.
+- The marks have a last column `trigger_edges` (the leading edges of the trigger channels in the TF); the reason is `trigger`
+  (with `prescale` when the TF was also prescaled). The summary adds `trigger_channels`, `trigger_segments`, `trigger_pass` and
+  `trigger_leading_edges`.
+
 ## In the DAQ chain (`e88-sc-filter-device`)
 
-The FairMQ device makes the same decision (`core/ScFilterRun`, `--kind sc` by default or `--kind prescale`) on time frames
+The FairMQ device makes the same decision (`core/ScFilterRun`, `--kind sc` by default, `--kind trigger` or `--kind prescale`; `--trigger-segments` as above) on time frames
 received from a channel and sends the kept time frames unchanged to its output channel. It is built when FairMQ is found:
 
 ```bash
@@ -70,7 +92,7 @@ it otherwise, so the filter never holds up the run file; compare `received` in t
   `--e88-detector-def`, `--e88-channel-map`, `--e88-settings`), `--marks-dir` (required).
 - At every STOP it writes `<marks-dir>/runXXXXXX_sc.marks.tsv` (`_ps` for the plain prescale) and `runXXXXXX_sc.summary.json` (as the file version, plus `send_failed`).
   If the parameters cannot be read for the run, it logs the error, sends nothing and writes the error in the summary.
-- `--run-settings FILE` is read at every RUN (`core/RunSettings`): lines `kind sc|prescale|off` and `prescale N` replace the start
+- `--run-settings FILE` is read at every RUN (`core/RunSettings`): lines `kind sc|trigger|prescale|off` and `prescale N` replace the start
   options for that run, so the filter can be changed between runs without restarting the session. `off` keeps nothing in the run.
   A file that cannot be read is an error of that run (nothing is sent). The summary records the kind and N used (`"filter": "off"` for off).
   `--suffix S` keeps the names `runXXXXXX_S.*` for every run whatever the kind (the side-output FileSink is started with one suffix);

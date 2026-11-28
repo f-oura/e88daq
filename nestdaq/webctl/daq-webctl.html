@@ -263,6 +263,7 @@
                 <form class="flex-row" style="margin-top: 6px;" onsubmit="return ApplyFilterSettings()">
                     <select id="filter-kind">
                         <option value="sc">SC up/down coincidence + prescale</option>
+                        <option value="trigger">E88 trigger (PS OR A or B) + prescale</option>
                         <option value="prescale">prescale only</option>
                         <option value="off">off (keep nothing)</option>
                     </select>
@@ -592,7 +593,7 @@
                 .then(j => { recording = j; UpdateRecording(); });
         }
 
-        const FILTER_NAMES = {sc: 'SC coincidence + prescale', prescale: 'prescale only', off: 'off'};
+        const FILTER_NAMES = {sc: 'SC coincidence + prescale', trigger: 'E88 trigger + prescale', prescale: 'prescale only', off: 'off'};
         let latestFilter = null, latestComment = null;
 
         function FilterText(kind, prescale) { return (FILTER_NAMES[kind] || kind) + (kind === 'off' ? '' : ', 1 of ' + prescale); }
