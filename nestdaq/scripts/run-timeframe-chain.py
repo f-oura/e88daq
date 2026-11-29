@@ -30,6 +30,11 @@ With --analyzer-http the online analyzer then reads the "dqm" side output of the
 (nda-online-monitor, best effort: the TimeFrameBuilder sends only when the analyzer can take a time frame).
 --analyzer-memory-gb G limits the address space of the online analyzer (default 64 GiB, 0: none; no core dump): when it is
 reached the analyzer alone stops instead of the kernel's out-of-memory killer choosing a victim on the host.
+A live run must start from a tagged checkout with no local changes (nestdaq/lib/release_info.py); --allow-untagged starts it
+anyway, and the run list entries say so (release.allowed_untagged). Replays are never refused. Every RUN of a session creates the
+run list entry of its run (nestdaq/lib/runrecord.py, <data-dir>/runlist/runNNNNNN.yaml) with the configuration snapshot, and every
+STOP completes it; --preflight gives the board status that daqctl.py read before the session, --hul-state the directory where
+hul/trigger/trgctl.py leaves its last-<kind>.json.
 The TimeFrameBuilder debug lines of incomplete time frames ('#D Output incomplete TF', '#D TFB Fail.') are counted and left out of
 TimeFrameBuilder.log in every run.
 """
@@ -41,6 +46,8 @@ sys.path.insert(0,str(ROOT/'nestdaq/lib'))
 from run_storage import output_path
 from online_analyzer import RunFileFollower, analyzer_command, parse_http, port_free
 import run_settings
+import release_info
+import runrecord
 
 
 def service_base(name):
@@ -156,10 +163,15 @@ def main():
     p.add_argument('--monitor-exe',type=Path,default=ROOT/'build/online-analyzer/bin/nda-online-monitor',help='online analyzer device for --no-file (nda-online-monitor)')
     p.add_argument('--analyzer-memory-gb',type=float,default=ANALYZER_MEMORY_GB,help='address-space limit of the online analyzer in GiB (0: none); when it is reached only the analyzer stops')
     p.add_argument('--no-file',action='store_true',help='write no run file (no FileSink); with --analyzer-http the analyzer reads the dqm side output')
+    p.add_argument('--allow-untagged',action='store_true',help='live: start although the checkout is not a clean tag (a test); recorded in the run list entries')
+    p.add_argument('--preflight',type=Path,help='board status JSON read before the session (daqctl.py writes it); copied into the run list snapshot')
+    p.add_argument('--hul-state',type=Path,help='directory of last-register.json and last-nimio.json written by hul/trigger/trgctl.py --state-dir')
     a=p.parse_args()
     if not a.prefix or a.seconds<=0 or not math.isfinite(a.seconds) or a.output.exists():p.error('prefix required, seconds positive, output must be new')
     a.output=a.output.resolve();a.prefix=a.prefix.resolve()
     setup=yaml.safe_load(a.manifest.read_text())
+    try:release=release_info.check(ROOT,allow_untagged=a.allow_untagged or not a.live)
+    except release_info.ReleaseError as exc:p.error(str(exc))
     if a.set_hbfstate and not a.live:p.error('HBF gate is allowed only in explicit live mode')
     try:roles=select_sources(setup,a.sources)
     except ValueError as exc:p.error(str(exc))
@@ -196,8 +208,21 @@ def main():
         if not exe.is_file():p.error(f'online analyzer not built: {exe}')
         if a.e88_param and not a.e88_param.is_file():p.error(f'no parameter index: {a.e88_param}')
     a.output.mkdir(parents=True,exist_ok=bool(a.replay and not a.data_dir))
+    binaries={}
+    for name,exe in [('TimeFrameBuilder',a.prefix/'bin/TimeFrameBuilder'),('FileSink',a.prefix/'bin/FileSink'),('STFBuilder',a.prefix/'bin/STFBuilder'),('AmQStrTdcSampler',a.prefix/'bin/AmQStrTdcSampler'),('daq-webctl',a.prefix/'bin/daq-webctl'),*([('filter-device',a.sc_filter_exe)] if sc_filter else [])]:
+        if exe.is_file():binaries[name]=runrecord.sha256_file(exe)
+    manifest_sha=runrecord.sha256_file(a.prefix/'COPY-MANIFEST.json') if (a.prefix/'COPY-MANIFEST.json').is_file() else None
+    context={'session':str(a.output),'data_dir':str(data_dir),'mode':('replay' if a.replay else 'live')+('+webctl' if a.webctl else ''),
+             'manifest':str(a.manifest.resolve()),'e88_param':str(a.e88_param.resolve()) if a.e88_param else None,
+             'preflight':str(a.preflight.resolve()) if a.preflight else None,'hul_state':str(a.hul_state.resolve()) if a.hul_state else None,
+             'no_file':a.no_file,'max_hbf':1,'tool':'run-timeframe-chain.py','release':release,
+             'side_filter':{'kind':kind,'suffix':suffix,'prescale':factor,'run_settings':str(a.output/'run-settings.txt')} if sc_filter else None,
+             'sources':{svc:{'key':role,'endpoint':setup['data_sources'][role]['endpoint'],'tdc_type':setup['data_sources'][role].get('tdc_type_label',runrecord.UNBOUND)} for svc,role in roles.items()},
+             'software':{'nestdaq_prefix':str(a.prefix),'prefix_copy_manifest_sha256':manifest_sha,'binaries_sha256':binaries,'e88daq_commit':release.get('commit'),'e88daq_tag':release.get('tag')}}
+    runrecord.write_context(a.output,context)
     env=dict(os.environ);env['LD_LIBRARY_PATH']=f'{a.prefix}/lib64:{a.prefix}/lib:'+env.get('LD_LIBRARY_PATH','')
     procs={};logs={};hbf_attempted=False;hbf_off_attempted=False;report={'mode':('replay' if a.replay else 'live')+('+webctl' if a.webctl else ''),'hardware_control':'Root HBF gate' if a.set_hbfstate else 'none','setup_manifest':str(a.manifest),'hbf_events':[],'run_number':a.run_number,'data_file':None if a.no_file else str(data_file),'no_file':a.no_file,'sources':{},'states':{},'commands':{}}
+    report['release']=release;report['run_list']=str(runrecord.runlist_dir(data_dir))
     if skipped_filter:report['side_filter_skipped']=f'{skipped_filter}: not run with --no-file'
     relays={}
     def launch(key,command,drop=None,preexec=None):
@@ -343,6 +368,8 @@ def main():
         if not a.replay:
             wait_sampler_tcp(procs, a.output, inputs)
         print(f'RUNNING: {len(roles)} STF peers -> TimeFrameBuilder -> '+('(no file)' if a.no_file else 'FileSink'),flush=True)
+        path,problems=runrecord.start(context,a.run_number,redis_port=port)
+        report.setdefault('run_records',[]).append({'run_number':a.run_number,'entry':str(path) if path else None,'problems':problems})
         if a.set_hbfstate:
             hbf_attempted=True;hbf('on')
         deadline=time.monotonic()+a.seconds
@@ -357,6 +384,8 @@ def main():
             hbf_off_attempted=True;hbf('off');time.sleep(1)
         report['states']={key:state(key) for key in devices}
         r('PUBLISH','daqctl',json.dumps({'command':'change_state','value':'STOP','services':['all'],'instances':['all']}));time.sleep(2)
+        path,problems=runrecord.finish(context,a.run_number,reason='normal')
+        report['run_records'][-1].update(completed=bool(path),problems_at_stop=problems)
         r('PUBLISH','daqctl',json.dumps({'command':'change_state','value':'END','services':['all'],'instances':['all']}))
         for key in reversed(devices):
             try:procs[key].wait(timeout=10)
@@ -390,6 +419,10 @@ def main():
         for relay in relays.values():relay.join(timeout=10)
         for log in logs.values():log.close()
         report['final_exit_codes']={k:p.returncode for k,p in procs.items()}
+        try:
+            left=runrecord.finish_open(context,reason='manual' if report.get('status')=='WEBCTL_SESSION_INTERRUPTED' else 'error')
+            if left:report['run_records_completed_at_end']=left
+        except Exception as exc:report['run_records_error']=str(exc)
         if sc_filter:
             # Summaries written by the filter at every STOP of this session (one per run number).
             summaries={}

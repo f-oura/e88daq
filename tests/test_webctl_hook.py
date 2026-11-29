@@ -67,4 +67,51 @@ class RunInfoTests(unittest.TestCase):
             self.assertEqual(row['status'], 'OK')
             self.assertIn('run_info_error', row)
 
+class RunRecordHookTests(unittest.TestCase):
+    """The hook creates the run list entry at RUN and completes it at STOP when the session left a context."""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.d = pathlib.Path(self.tmp.name)
+        (self.d / 'out').mkdir(); (self.d / 'data').mkdir()
+        self.redis = FakeRedis(); self.redis.data[b'run_info:run_number'] = b'31'; self.redis.data[b'run_info:run_comment'] = b'hook test'
+        self.ctx = {'session': str(self.d / 'out'), 'data_dir': str(self.d / 'data'), 'mode': 'replay', 'sources': {},
+                    'release': {'tag': 'v0', 'commit': 'c' * 40, 'problems': [], 'allowed_untagged': False, 'submodules': {}}}
+    def tearDown(self):
+        self.redis.close(); self.tmp.cleanup()
+    def entry(self):
+        import yaml
+        return yaml.safe_load((self.d / 'data/runlist/run000031.yaml').read_text())
+    def test_run_and_stop_write_and_complete_the_entry(self):
+        (self.d / 'out/session-context.json').write_text(json.dumps(self.ctx))
+        port = str(self.redis.port)
+        self.assertEqual(hook(self.d / 'out', 'post-run', '--redis-port', port).returncode, 0)
+        rec = self.entry(); self.assertEqual((rec['record']['status'], rec['quality']['comments']), ('PARTIAL', 'hook test'))
+        (self.d / 'data/run000031.dat').write_bytes(b'data')
+        self.redis.data[b'run_info:run_number'] = b'32'  # the page may already have changed the number for the next run
+        self.assertEqual(hook(self.d / 'out', 'post-stop', '--redis-port', port).returncode, 0)
+        rec = self.entry(); self.assertEqual((rec['record']['status'], rec['run']['stop_reason']), ('COMPLETE', 'normal'))
+        import time
+        for _ in range(50):  # the size and the SHA-256 are filled in by a detached process once the file is closed
+            if self.entry()['file'].get('sha256_state') == 'done':
+                break
+            time.sleep(0.2)
+        self.assertEqual(self.entry()['file']['size_bytes'], 4)
+        rows = [json.loads(x) for x in (self.d / 'out/hooks.jsonl').read_text().splitlines()]
+        self.assertEqual(rows[0]['runrecord']['run_number'], 31); self.assertEqual(rows[1]['runrecord']['run_number'], 31)
+    def test_without_a_context_nothing_is_recorded(self):
+        self.assertEqual(hook(self.d / 'out', 'post-run', '--redis-port', str(self.redis.port)).returncode, 0)
+        row = json.loads((self.d / 'out/hooks.jsonl').read_text())
+        self.assertNotIn('runrecord', row); self.assertFalse((self.d / 'data/runlist').exists())
+    def test_a_recording_failure_is_recorded_and_the_hook_still_succeeds(self):
+        (self.d / 'out/session-context.json').write_text('not json')
+        self.assertEqual(hook(self.d / 'out', 'post-run', '--redis-port', str(self.redis.port)).returncode, 0)
+        row = json.loads((self.d / 'out/hooks.jsonl').read_text())
+        self.assertEqual(row['status'], 'OK'); self.assertIn('error', row['runrecord'])
+    def test_a_second_run_with_the_same_number_does_not_overwrite(self):
+        (self.d / 'out/session-context.json').write_text(json.dumps(self.ctx)); port = str(self.redis.port)
+        hook(self.d / 'out', 'post-run', '--redis-port', port); before = (self.d / 'data/runlist/run000031.yaml').read_bytes()
+        hook(self.d / 'out', 'post-run', '--redis-port', port)
+        rows = [json.loads(x) for x in (self.d / 'out/hooks.jsonl').read_text().splitlines()]
+        self.assertTrue(any('already exists' in p for p in rows[1]['runrecord']['problems']))
+        self.assertEqual((self.d / 'data/runlist/run000031.yaml').read_bytes(), before)
+
 if __name__ == '__main__':unittest.main()

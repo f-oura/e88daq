@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import pathlib
 import tempfile
 import unittest
@@ -8,6 +9,15 @@ spec = importlib.util.spec_from_file_location('daqctl', pathlib.Path(__file__).r
 m = importlib.util.module_from_spec(spec)
 SETUP = ['--manifest', str(pathlib.Path(__file__).resolve().parents[1] / 'config' / 'setup.yaml.example')]
 spec.loader.exec_module(m)
+
+# The development checkout is not a tag, so the run tests use a release check that passes; ReleaseGuardTests uses the real one.
+REAL_CHECK = m.release_info.check
+FAKE_RELEASE = {'tag': 'v0-test', 'commit': '0' * 40, 'changes': [], 'submodules': {}, 'submodule_problems': [], 'problems': [], 'allowed_untagged': False}
+_patch = patch.object(m.release_info, 'check', return_value=FAKE_RELEASE)
+def setUpModule():
+    _patch.start()
+def tearDownModule():
+    _patch.stop()
 
 class ReadinessTests(unittest.TestCase):
     def invoke_case(self, action, rows, extra=()):
@@ -204,5 +214,62 @@ class WebctlTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, patch.object(m,'inspect') as inspect:
             rc=m.main(SETUP+['status','--reader','/r','--out',d+'/s','--webctl','127.0.0.1:8080'])
             self.assertEqual(rc,2);inspect.assert_not_called()
+
+
+class ReleaseGuardTests(unittest.TestCase):
+    """A run needs a clean tagged checkout; --allow-untagged is for tests and is recorded."""
+    def setUp(self):
+        import subprocess
+        self.tmp = tempfile.TemporaryDirectory(); self.repo = pathlib.Path(self.tmp.name, 'repo'); self.repo.mkdir()
+        git = lambda *a: subprocess.run(['git', '-C', str(self.repo), '-c', 'user.name=t', '-c', 'user.email=t@example.com', *a], check=True, capture_output=True)
+        git('init', '-q'); (self.repo / 'f').write_text('x'); git('add', '.'); git('commit', '-qm', 'c'); self.git = git
+        self.real = patch.object(m.release_info, 'check', side_effect=REAL_CHECK); self.real.start()
+        self.root = patch.object(m, 'ROOT', self.repo); self.root.start()
+    def tearDown(self):
+        self.root.stop(); self.real.stop(); self.tmp.cleanup()
+    def run_case(self, *extra):
+        d = self.tmp.name
+        with patch.object(m, 'inspect', return_value={'linked': True, 'ready': True}) as inspect, patch.object(m, 'read', return_value=0), \
+                patch.object(m, 'capture_with_receiver_output') as capture:
+            rc = m.main(SETUP + ['run', '--reader', '/r', '--writer', '/w', '--set-hbfstate', '/h', '--run-number', '42', '--data-dir', d, '--out', d + '/run', *extra])
+            return rc, inspect, capture, json.loads(pathlib.Path(d, 'run/report.json').read_text())
+    def test_untagged_checkout_is_refused_before_any_board_is_touched(self):
+        rc, inspect, capture, report = self.run_case()
+        self.assertEqual(rc, 2); inspect.assert_not_called(); capture.assert_not_called()
+        self.assertIn('not a clean tagged release', report['error']); self.assertFalse(pathlib.Path(self.tmp.name, 'run/preflight.json').exists())
+    def test_allow_untagged_runs_and_records_it(self):
+        rc, inspect, capture, report = self.run_case('--allow-untagged')
+        self.assertEqual(rc, 0); self.assertTrue(report['release']['allowed_untagged']); self.assertIn('HEAD is not exactly on a tag', report['release']['problems'])
+        cmd = capture.call_args.args[4]
+        self.assertIn('--allow-untagged', cmd); self.assertEqual(cmd[cmd.index('--preflight') + 1], str(pathlib.Path(self.tmp.name, 'run/preflight.json').resolve()))
+        pre = json.loads(pathlib.Path(self.tmp.name, 'run/preflight.json').read_text())
+        self.assertTrue(pre['release']['allowed_untagged']); self.assertEqual(set(pre['boards']), set(report['boards']))
+        self.assertEqual(pre['roles']['receiver'], 'receiver'); self.assertEqual(set(pre['roles']), set(pre['boards']))
+    def test_clean_tag_runs_without_the_option(self):
+        self.git('tag', 'v1')
+        rc, inspect, capture, report = self.run_case()
+        self.assertEqual(rc, 0); self.assertEqual(report['release']['tag'], 'v1'); self.assertFalse(report['release']['allowed_untagged'])
+        self.assertNotIn('--allow-untagged', capture.call_args.args[4])
+    def test_a_change_in_a_tagged_checkout_is_refused(self):
+        self.git('tag', 'v1'); (self.repo / 'f').write_text('changed')
+        rc, inspect, capture, report = self.run_case()
+        self.assertEqual(rc, 2); self.assertIn('local change', report['error']); inspect.assert_not_called()
+    def test_status_and_prepare_are_not_refused(self):
+        d = self.tmp.name
+        with patch.object(m, 'inspect', return_value={'linked': True, 'ready': True}), patch.object(m, 'read', return_value=0):
+            self.assertEqual(m.main(SETUP + ['status', '--reader', '/r', '--out', d + '/st']), 0)
+    def test_hul_version_is_read_and_passed_on(self):
+        d = pathlib.Path(self.tmp.name)
+        def fake_invoke(command, events, timeout=10):
+            out = pathlib.Path(command[command.index('--out') + 1]); out.mkdir(parents=True)
+            (out / 'report.json').write_text(json.dumps({'version': '0x4c310201'})); return 'ok'
+        with patch.object(m, 'invoke', side_effect=fake_invoke) as invoke, patch.object(m, 'inspect', return_value={'linked': True, 'ready': True}), \
+                patch.object(m, 'read', return_value=0), patch.object(m, 'capture_with_receiver_output') as capture:
+            rc = m.main(SETUP + ['run', '--reader', '/r', '--writer', '/w', '--set-hbfstate', '/h', '--run-number', '42', '--data-dir', str(d), '--out', str(d / 'run'),
+                                 '--allow-untagged', '--hul-trgctl', '/x/trgctl.py', '--hul-state', '/x/state'])
+        self.assertEqual(rc, 0); pre = json.loads((d / 'run/preflight.json').read_text())
+        self.assertEqual(pre['hul_trigger']['version'], '0x4c310201')
+        cmd = capture.call_args.args[4]; self.assertEqual(cmd[cmd.index('--hul-state') + 1], '/x/state')
+        self.assertEqual(invoke.call_args.args[0][1:3], ['/x/trgctl.py', 'version'])
 
 if __name__=='__main__':unittest.main()

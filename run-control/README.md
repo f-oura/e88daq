@@ -16,6 +16,10 @@ run-control/daqctl.py run     --reader "$READER" --writer "$WRITER" --set-hbfsta
                               --run-number <E88 run number> --seconds 10 --out <new-dir>
 ```
 
+`run` also takes `--allow-untagged` (a test; see Release check below), `--hul-trgctl hul/trigger/trgctl.py` (read the HUL firmware
+version for the run list; needs `HUL_TRIGGER_IP`, see `../config/hul-trigger.env.example`) and `--hul-state <dir>`
+(where `trgctl.py --state-dir` leaves the last parameter files written).
+
 - The setup file is `config/local/setup.yaml` (template: `config/setup.yaml.example`); pass another one with `--manifest`.
   Every entry of `data_sources` needs a board entry of the same name under `operational_control.boards`, and exactly one board has the role `receiver`.
   A board whose `link_mask` is `null` is reported but never counts as linked, so `status` shows its link registers and `prepare`/`run` stop.
@@ -63,4 +67,36 @@ has another name and `note` says so). Check the data with `../tools/` before tru
 without data: no RUN was pressed in the web controller, or a fixed capture wrote no file. `data_file_exists` and
 `data_file_bytes` are recorded in both cases. `NO_FILE` is the result of a `--no-file` session (with `runs_started`).
 
-Planned: run list entries (YAML) per run, configuration snapshots with SHA-256, and run start/stop records.
+## Release check
+
+`run` starts only from a clean tagged checkout of this repository: HEAD exactly on a tag, no local change (untracked files and
+modified or moved submodules count; ignored files such as `build/` and `config/local/` do not). The check comes before any board
+is touched. `--allow-untagged` starts a test anyway; `report.json` and every run list entry then say `allowed_untagged: true` and
+list the problems. `status` and `prepare` are never refused. Replays are not refused either, but their entries record the release too.
+`run-timeframe-chain.py --live` applies the same check when it is started directly.
+
+## Run list entries
+
+Every RUN of a session creates `<data-dir>/runlist/runNNNNNN.yaml`, and every STOP completes it. The fields follow the run list
+template of the analysis side (`schema_version` 1: `run`, `beamtime`, `trigger`, `daq`, `file`, `quality`, `record`). A value that is
+not known is the string `UNBOUND`, never empty and never a guess; what the shift writes (run type, beam time kind, quality) stays
+`UNBOUND` here. An entry is written to a temporary file and renamed, and an existing entry is never overwritten.
+
+- `record.status` is `PARTIAL` from RUN until the run ends and `COMPLETE` after. `run.stop_reason` is `normal` for a STOP,
+  `manual` when the session was stopped by a signal during a run, and `error` when it failed; the entries still `PARTIAL` when the
+  session ends are completed that way. `record.missing_required` lists the required fields that are still `UNBOUND`.
+- `release` is the tag and commit of this repository, the commits of the submodules, and whether the run was allowed from an
+  untagged or modified checkout. `daq.software` holds the SHA-256 of the NestDAQ programs and the prefix copy manifest.
+- `snapshot` lists the configuration actually used, copied into `runNNNNNN.snapshot/` with the SHA-256 of every file: the setup file,
+  the E88 parameter index and the files it selects for the run number (`--e88-param`), the filter settings, the HUL trigger
+  parameter files named by `--hul-state`, a dump of the session Redis (the topology, `run_info`, and the parameters), and the board
+  status read before the session (`--preflight`, written by `daqctl.py run`).
+- `daq.samplers` has one row per data source: the address, the femId, the role and TDC type, the firmware identity read from the board, and
+  whether its links were ready. `trigger.hul_trigger.firmware` is the HUL firmware version (`--hul-trgctl`, a read only access), and its
+  parameter files are named from the last `trgctl.py write` (`--hul-state`; writes made by hand with the upstream programs are not seen).
+- `file` names the run file. The FileSink writes the trailer and closes the file a moment after STOP, so the size and the SHA-256 are
+  filled in a little later by a detached process that waits until no process has the file open (the entry shows
+  `sha256_state: pending` until then). If that process is lost, `python3 nestdaq/lib/runrecord.py hash <entry>` does it by hand.
+- A failure to record never stops a run: it is listed in `record.problems`, and in the hook record of `hooks.jsonl`.
+- Not recorded yet: the mezzanine settings of the HR-TDC boards (bypass, ToT filter), the E16 run number, slow control, the scan of the
+  run file (`file_scan`), and the shift's selections before a run (the run cannot be refused for missing ones yet).

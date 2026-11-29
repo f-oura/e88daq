@@ -6,6 +6,10 @@ post-run  wait until every sampler logs a new TCP connection, then switch the ro
 pre-stop  switch the root HBF off before STOP is published
 post-stop record only
 
+With <output>/session-context.json (written by run-timeframe-chain.py) post-run also creates the run list entry of the run
+(nestdaq/lib/runrecord.py: PARTIAL, with the configuration snapshot) and post-stop completes it (COMPLETE, with the file
+and the filter summary). A failure to record is written to the hook record (runrecord) and never stops the run.
+
 Without --set-hbfstate (replay) the hook only records. Every call appends one JSON line
 to <output>/hooks.jsonl. A failed HBF switch is recorded and never retried.
 With --redis-port (the session Redis) the post-run record also holds the run number and the run comment
@@ -20,6 +24,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
 import redis_lite  # noqa: E402
+import runrecord  # noqa: E402
 
 
 def run_info(port, record):
@@ -31,6 +36,34 @@ def run_info(port, record):
         record['run_comment'] = comment.decode(errors='replace') if comment is not None else ''
     except Exception as exc:  # noqa: BLE001 - the run must go on
         record['run_info_error'] = str(exc)
+
+
+def run_record(event, output, port, record):
+    """Create (post-run) or complete (post-stop) the run list entry; recorded in the hook record, never raised."""
+    ctx_file = output / runrecord.CONTEXT
+    if not ctx_file.is_file():
+        return
+    info = record.setdefault('runrecord', {})
+    try:
+        context = runrecord.load_context(output)
+        state_file = output / 'hook-state.json'
+        if event == 'post-run':
+            number = record.get('run_number')
+            if number is None:
+                raise RuntimeError('run number unknown (no session Redis)')
+            path, problems = runrecord.start(context, number, redis_port=port)
+            state = json.loads(state_file.read_text()) if state_file.exists() else {}
+            state['current_run'] = number
+            state_file.write_text(json.dumps(state))
+        else:
+            state = json.loads(state_file.read_text()) if state_file.exists() else {}
+            number = state.get('current_run')
+            if number is None:
+                raise RuntimeError('no run was started by this session')
+            path, problems = runrecord.finish(context, number, reason='normal' if record.get('status') == 'OK' else 'error')
+        info.update(run_number=number, path=str(path) if path else None, problems=problems)
+    except Exception as exc:  # noqa: BLE001 - recording must not stop the run
+        info['error'] = str(exc)
 
 
 def tcp_counts(output, inputs):
@@ -90,6 +123,8 @@ def main():
         record['error'] = str(exc)
     if a.event == 'post-run' and a.redis_port:
         run_info(a.redis_port, record)
+    if a.event in ('post-run', 'post-stop'):
+        run_record(a.event, a.output, a.redis_port, record)
     with open(a.output / 'hooks.jsonl', 'a') as f:
         f.write(json.dumps(record) + '\n')
     print(f"#{'D' if record['status'] == 'OK' else 'E'}: webctl hook {a.event}: {record.get('error', 'ok')}", flush=True)

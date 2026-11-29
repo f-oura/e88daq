@@ -1,5 +1,12 @@
 #!/usr/bin/env python3
-"""Manifest-driven multi-board status, conditional HR-TDC preparation and HBF run."""
+"""Manifest-driven multi-board status, conditional HR-TDC preparation and HBF run.
+
+run starts only from a clean tagged checkout of this repository (nestdaq/lib/release_info.py); --allow-untagged starts a
+test anyway and the run list entries record that. The check comes before any board is touched. After the boards are
+inspected, the status is written to <out>/preflight.json and given to the chain, whose run list entries (nestdaq/lib/runrecord.py)
+copy it: firmware identity and links of every board, and with --hul-trgctl the firmware version of the HUL trigger board
+(trgctl.py version, a read only access).
+"""
 import argparse
 import hashlib
 import json
@@ -13,6 +20,7 @@ import yaml
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'nestdaq/lib'))
 from run_storage import output_path
+import release_info
 
 
 def invoke(command, events, timeout=10):
@@ -134,6 +142,9 @@ def main(argv=None):
     ap.add_argument('--prescale-filter', type=int, metavar='N', help='timeframe run: also write run<NNNNNN>_ps.dat with 1 of N time frames (plain prescale on the side output)')
     ap.add_argument('--analyzer-http', metavar='ADDR:PORT', help='timeframe run: run the online analyzer on the run file and serve its histograms here')
     ap.add_argument('--no-file', action='store_true', help='timeframe run: write no run file (side-output filters are skipped; the online analyzer reads the data stream)')
+    ap.add_argument('--allow-untagged', action='store_true', help='run: start although this checkout is not a clean tag (a test); recorded in the report and in the run list entries')
+    ap.add_argument('--hul-trgctl', metavar='TRGCTL', help='run: path of hul/trigger/trgctl.py; reads the HUL trigger firmware version (read only) for the run list entries (needs HUL_TRIGGER_IP)')
+    ap.add_argument('--hul-state', metavar='DIR', help='run: directory where trgctl.py --state-dir leaves last-register.json and last-nimio.json; the run list entries name the parameter files from it')
     args = ap.parse_args(argv)
     out = pathlib.Path(args.out).resolve()
     out.mkdir(parents=True, exist_ok=False)
@@ -146,6 +157,9 @@ def main(argv=None):
             binding = manifest['timing_root'] if board['role'] == 'root' else manifest['data_sources'][name]
             board.update(endpoint=binding['endpoint'], serial=binding['serial'])
         result['manifest_sha256'] = hashlib.sha256(pathlib.Path(args.manifest).read_bytes()).hexdigest()
+        if args.action == 'run':
+            # Before any board is touched: a production run must be reproducible from the repository.
+            result['release'] = release_info.check(ROOT, allow_untagged=args.allow_untagged)
         if args.seconds <= 0:
             raise ValueError('seconds must be positive')
         if args.action == 'prepare' and not args.initialize:
@@ -200,11 +214,24 @@ def main(argv=None):
         if not all(row['ready'] for row in result['boards'].values()):
             raise RuntimeError('not all boards READY; prepare required')
         if args.action == 'run':
+            preflight = {'time': time.time(), 'manifest_sha256': result['manifest_sha256'], 'boards': result['boards'], 'release': result['release'],
+                         'roles': {name: board['role'] for name, board in boards.items()}}
+            if args.hul_trgctl:
+                version_out = out / 'hul-version'
+                invoke([sys.executable, args.hul_trgctl, 'version', '--out', version_out], events, timeout=60)
+                version = json.loads((version_out / 'report.json').read_text())
+                preflight['hul_trigger'] = {'version': version.get('version'), 'report': str(version_out / 'report.json')}
+            (out / 'preflight.json').write_text(json.dumps(preflight, indent=2) + '\n')
             if args.builder == 'timeframe':
                 unchecked = set(manifest['data_sources']) - set(boards)
                 if unchecked:
                     raise RuntimeError('data sources without a board check: ' + ', '.join(sorted(unchecked)))
                 cmd = [sys.executable, str(ROOT/'nestdaq/scripts/run-timeframe-chain.py'), str(out/'timeframe'), '--live', '--seconds', str(args.seconds), '--manifest', str(pathlib.Path(args.manifest).resolve()), '--set-hbfstate', args.set_hbfstate, '--run-number',str(args.run_number),'--data-dir',str(data_file.parent)]
+                cmd += ['--preflight', str(out / 'preflight.json')]
+                if args.allow_untagged:
+                    cmd += ['--allow-untagged']
+                if args.hul_state:
+                    cmd += ['--hul-state', args.hul_state]
                 if args.webctl:
                     cmd += ['--webctl', args.webctl]
                 if args.sc_filter_prescale is not None:

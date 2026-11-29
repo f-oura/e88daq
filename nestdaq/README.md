@@ -76,6 +76,10 @@ Normally these are started by `run-control/daqctl.py`, not by hand.
     RUN and STOP: after RUN it waits until every sampler has connected and then switches the root HBF on; before STOP it switches it off.
     The session ends when every device has exited (END) or on Ctrl-C/SIGTERM, and the HBF is switched off then as well.
     Hook results are in `hooks.jsonl` in the output directory; the post-run record also holds the run number and the run comment.
+    The same hooks create and complete the run list entry of every run (`<data-dir>/runlist/runNNNNNN.yaml` with a snapshot of the configuration, see
+    `../run-control/README.md`) from `session-context.json`, which the chain writes in the output directory at its start; a failure to record is
+    listed in the hook record and never stops the run. `--live` refuses a checkout that is not a clean tag unless `--allow-untagged` is given;
+    `--preflight` and `--hul-state` hand the board status and the last HUL parameter files to the entries.
     The run comment is the Redis key `run_info:run_comment` of the session: the FileSink writes it into the header and trailer of
     the run file at RUN (at most 255 bytes). daq-webctl itself cannot set it, so the controller page sets it through the session page. Bind to 127.0.0.1 and reach it through an SSH tunnel
     or the password-protected proxy of the experiment portal.
