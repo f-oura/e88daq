@@ -42,6 +42,8 @@ struct OptionKey {
   static constexpr const char* TdcLsb = "tdc-lsb-ns";
   static constexpr const char* Modules = "sc-modules";
   static constexpr const char* TriggerSegments = "trigger-segments";
+  static constexpr const char* MrpcWindow = "mrpc-window";
+  static constexpr const char* ScMrpcWindow = "sc-mrpc-window";
   static constexpr const char* Param = "e88-param";
   static constexpr const char* DetectorDef = "e88-detector-def";
   static constexpr const char* ChannelMap = "e88-channel-map";
@@ -66,7 +68,7 @@ class ScFilterDevice : public fair::mq::Device {
     if (fMarksDir.empty()) throw std::runtime_error("--marks-dir is required");
     fOptions = e88filter::ScFilterOptions{};
     if (!e88filter::ParseKind(fConfig->GetProperty<std::string>(OptionKey::Kind), fOptions.kind))
-      throw std::runtime_error("--kind must be sc, trigger or prescale");
+      throw std::runtime_error("--kind must be sc, scmrpc, trigger or prescale");
     fOptions.prescale = std::stoull(fConfig->GetProperty<std::string>(OptionKey::Prescale));
     fOptions.prescaleOffset = std::stoull(fConfig->GetProperty<std::string>(OptionKey::PrescaleOffset));
     if (fOptions.prescale == 0) throw std::runtime_error("--prescale N (N >= 1) is required: an unbiased prescale is always mixed in");
@@ -75,6 +77,17 @@ class ScFilterDevice : public fair::mq::Device {
     std::stringstream ss(fConfig->GetProperty<std::string>(OptionKey::Modules));
     for (std::string m; std::getline(ss, m, ',');)
       if (!m.empty()) fOptions.modules.push_back(std::stoi(m));
+    fOptions.mrpcWindowNs = std::stod(fConfig->GetProperty<std::string>(OptionKey::MrpcWindow));
+    {
+      const std::string v = fConfig->GetProperty<std::string>(OptionKey::ScMrpcWindow);
+      if (!v.empty()) {
+        const auto comma = v.find(',');
+        if (comma == std::string::npos) throw std::runtime_error("--sc-mrpc-window needs LO,HI");
+        fOptions.scMrpcLoNs = std::stod(v.substr(0, comma));
+        fOptions.scMrpcHiNs = std::stod(v.substr(comma + 1));
+        fOptions.haveScMrpcWindow = true;
+      }
+    }
     std::stringstream ts(fConfig->GetProperty<std::string>(OptionKey::TriggerSegments));
     for (std::string m; std::getline(ts, m, ',');)
       if (!m.empty()) fOptions.triggerSegments.push_back(std::stoi(m));
@@ -210,6 +223,10 @@ void addCustomOptions(bpo::options_description& options) {
     (OptionKey::TdcLsb, bpo::value<std::string>()->default_value("-1"), "HR-TDC LSB [ns] (default: tdc_lsb_ns of the settings)")
     (OptionKey::Modules, bpo::value<std::string>()->default_value(""),
      "Comma-separated SC modules (default: every SC plane with two sides)")
+    (OptionKey::MrpcWindow, bpo::value<std::string>()->default_value("-1"),
+     "scmrpc: max |t(up) - t(down)| of an MRPC pair [ns] (default: mrpc_pair_window of the settings)")
+    (OptionKey::ScMrpcWindow, bpo::value<std::string>()->default_value(""),
+     "scmrpc: t(MRPC pair) - t(SC pair) in [LO,HI] ns (default: e88sw_mrpc of the settings)")
     (OptionKey::TriggerSegments, bpo::value<std::string>()->default_value(""),
      "Comma-separated segments of the TRIG plane for --kind trigger (default: every mapped segment)")
     (OptionKey::Param, bpo::value<std::string>()->default_value(""), "E88 parameter index (param_index v1)")

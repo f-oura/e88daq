@@ -50,6 +50,33 @@ build/online-filter/bin/e88-sc-filter --input run000123.dat --output run000123_s
   - `OUTPUT.summary.json`: parameters used (path and SHA-256 of each file), window, prescale, and the counts
     (received, kept, `sc_pass`, `prescaled`, `prescale_only`, `malformed_kept`, SC leading edges, bytes).
 
+## SC and MRPC coincidence filter (`e88-sc-filter --kind scmrpc`)
+
+A TF is kept when all of this holds:
+
+1. an SC counter (one segment of an SC module and layer with two sides) has a two-ended pair: a leading edge of the up side
+   and one of the down side within `sc_pair_window`;
+2. an MRPC counter (one segment) has a pair within `mrpc_pair_window`;
+3. the mean time of an MRPC pair minus the mean time of an SC pair is in `e88sw_mrpc` (low, high; -50 and 50 ns in the
+   2026Nov settings).
+
+The counters of a detector are ORed: step 3 takes any SC pair and any MRPC pair (SC-OR and MRPC-OR), also from different
+segments. Pairs are made as in the online analyzer: each up edge takes the nearest unused down edge within the window. All
+front-end modules of the TF are read, with times relative to the TF's heartbeat frame; no other window is applied; a
+coincidence split between two TFs is not seen. The unbiased prescale is mixed in as for the other filters.
+
+```bash
+build/online-filter/bin/e88-sc-filter --kind scmrpc --input run000123.dat --output run000123_scm.dat \
+    --prescale 100 --param <e88param>/2026nov/index.txt [--sc-mrpc-window -50,50]
+```
+
+- `--window NS` (SC pair), `--mrpc-window NS` (MRPC pair) and `--sc-mrpc-window LO,HI` override the settings; without
+  `--sc-mrpc-window` the settings need `e88sw_mrpc`, otherwise the filter does not start. A parameter set with no SC or no
+  MRPC plane with two sides or mapped channels does not start it either.
+- The marks have the last columns `mrpc_pairs` and `sc_mrpc_coincidences`; `sc_counters` holds the number of SC pairs, the
+  reason is `scmrpc` (with `prescale` when the TF was also prescaled). The summary adds the windows, `sc_counters`,
+  `mrpc_counters`, `sc_mrpc_pass`, `sc_pairs` and `mrpc_pairs`.
+
 ## Trigger filter (`e88-sc-filter --kind trigger`)
 
 A TF is kept when the E88 trigger has a leading edge in it: any channel of the detector definition's plane `TRIG` of module 0
@@ -74,7 +101,7 @@ build/online-filter/bin/e88-sc-filter --kind trigger --input run000123.dat --out
 
 ## In the DAQ chain (`e88-sc-filter-device`)
 
-The FairMQ device makes the same decision (`core/ScFilterRun`, `--kind sc` by default, `--kind trigger` or `--kind prescale`; `--trigger-segments` as above) on time frames
+The FairMQ device makes the same decision (`core/ScFilterRun`, `--kind sc` by default, `--kind scmrpc`, `--kind trigger` or `--kind prescale`; `--mrpc-window`, `--sc-mrpc-window` and `--trigger-segments` as above) on time frames
 received from a channel and sends the kept time frames unchanged to its output channel. It is built when FairMQ is found:
 
 ```bash
@@ -92,7 +119,7 @@ it otherwise, so the filter never holds up the run file; compare `received` in t
   `--e88-detector-def`, `--e88-channel-map`, `--e88-settings`), `--marks-dir` (required).
 - At every STOP it writes `<marks-dir>/runXXXXXX_sc.marks.tsv` (`_ps` for the plain prescale) and `runXXXXXX_sc.summary.json` (as the file version, plus `send_failed`).
   If the parameters cannot be read for the run, it logs the error, sends nothing and writes the error in the summary.
-- `--run-settings FILE` is read at every RUN (`core/RunSettings`): lines `kind sc|trigger|prescale|off` and `prescale N` replace the start
+- `--run-settings FILE` is read at every RUN (`core/RunSettings`): lines `kind sc|scmrpc|trigger|prescale|off` and `prescale N` replace the start
   options for that run, so the filter can be changed between runs without restarting the session. `off` keeps nothing in the run.
   A file that cannot be read is an error of that run (nothing is sent). The summary records the kind and N used (`"filter": "off"` for off).
   `--suffix S` keeps the names `runXXXXXX_S.*` for every run whatever the kind (the side-output FileSink is started with one suffix);

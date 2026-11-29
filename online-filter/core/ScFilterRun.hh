@@ -1,6 +1,8 @@
-// One run of a filter, shared by the file versions and the FairMQ device. Three kinds:
+// One run of a filter, shared by the file versions and the FairMQ device. Four kinds:
 //   sc        SC coincidence filter with the unbiased prescale: loads the E88 parameters for the run and keeps the
 //             time frames with an SC up/down pair, and the prescaled ones
+//   scmrpc    SC and MRPC coincidence with the unbiased prescale: keeps the time frames with an SC pair and an MRPC pair
+//             (up and down of a counter) whose mean times are within the SC-MRPC window (SC-OR and MRPC-OR), and the prescaled ones
 //   trigger   E88 trigger filter with the unbiased prescale: keeps the time frames with a leading edge of the trigger
 //             (TRIG module 0, layer 0: Trigger PS OR A or B), and the prescaled ones
 //   prescale  plain prescale: keeps one time frame out of N by position; no parameters, the content is not read
@@ -16,37 +18,42 @@
 
 #include "Params.hh"
 #include "Prescale.hh"
+#include "ScMrpcFilter.hh"
 #include "ScPairFilter.hh"
 #include "TriggerFilter.hh"
 #include "format/Frames.hh"
 
 namespace e88filter {
 
-enum class FilterKind { kSc, kPrescale, kTrigger };
+enum class FilterKind { kSc, kPrescale, kTrigger, kScMrpc };
 inline const char* KindName(FilterKind k) {
-  return k == FilterKind::kSc ? "sc_pair" : k == FilterKind::kTrigger ? "trigger" : "prescale";
+  return k == FilterKind::kSc ? "sc_pair" : k == FilterKind::kTrigger ? "trigger" : k == FilterKind::kScMrpc ? "sc_mrpc" : "prescale";
 }
 // The word of the options and of the run settings: sc, prescale or trigger.
 inline const char* KindToken(FilterKind k) {
-  return k == FilterKind::kSc ? "sc" : k == FilterKind::kTrigger ? "trigger" : "prescale";
+  return k == FilterKind::kSc ? "sc" : k == FilterKind::kTrigger ? "trigger" : k == FilterKind::kScMrpc ? "scmrpc" : "prescale";
 }
-// "sc", "prescale" or "trigger"; false for anything else.
+// "sc", "scmrpc", "prescale" or "trigger"; false for anything else.
 inline bool ParseKind(const std::string& s, FilterKind& k) {
   if (s == "sc") k = FilterKind::kSc;
   else if (s == "prescale") k = FilterKind::kPrescale;
   else if (s == "trigger") k = FilterKind::kTrigger;
+  else if (s == "scmrpc") k = FilterKind::kScMrpc;
   else return false;
   return true;
 }
 // Suffix of the output names: run<NNNNNN>_<suffix>.dat
 inline const char* KindSuffix(FilterKind k) {
-  return k == FilterKind::kSc ? "sc" : k == FilterKind::kTrigger ? "trig" : "ps";
+  return k == FilterKind::kSc ? "sc" : k == FilterKind::kTrigger ? "trig" : k == FilterKind::kScMrpc ? "scm" : "ps";
 }
 
 struct ScFilterOptions {
   FilterKind kind = FilterKind::kSc;
-  ParamOptions param;         // sc and trigger
+  ParamOptions param;         // sc, scmrpc and trigger
   double windowNs = -1;        // <= 0: sc_pair_window of the settings
+  double mrpcWindowNs = -1;    // scmrpc: <= 0: mrpc_pair_window of the settings
+  bool haveScMrpcWindow = false;  // scmrpc: false: e88sw_mrpc of the settings
+  double scMrpcLoNs = 0, scMrpcHiNs = 0;  // scmrpc: t(MRPC pair) - t(SC pair) in [lo, hi]
   double tdcLsbNs = -1;        // <= 0: tdc_lsb_ns of the settings
   std::vector<int> modules;    // SC modules; empty: every SC plane with two sides
   std::vector<int> triggerSegments;  // trigger: segments of TRIG module 0, layer 0; empty: every mapped segment
@@ -57,6 +64,7 @@ struct ScFilterOptions {
 struct ScFilterCounts {
   std::uint64_t received = 0, kept = 0, scPass = 0, prescaled = 0, prescaleOnly = 0, malformed = 0;
   std::uint64_t bytesIn = 0, bytesOut = 0, scLeading = 0;
+  std::uint64_t scMrpcPass = 0, scPairsSeen = 0, mrpcPairsSeen = 0;  // scmrpc kind
   std::uint64_t triggerPass = 0, triggerEdges = 0;  // trigger kind: time frames with an edge, edges seen
   std::map<int, std::uint64_t> passByFirstModule;
 };
@@ -76,11 +84,14 @@ class ScFilterRun {
 
  private:
   bool BeginSc(const ScFilterOptions& options, std::uint64_t run, std::string& error);
+  bool BeginScMrpc(const ScFilterOptions& options, std::uint64_t run, std::string& error);
   bool BeginTrigger(const ScFilterOptions& options, std::uint64_t run, std::string& error);
   ScFilterOptions fOptions;
   Parameters fParams;
   ScPairConfig fConfig;
   ScPairFilter fFilter;
+  ScMrpcFilter fScMrpc;
+  ScMrpcConfig fScMrpcConfig;
   TriggerFilter fTrigger;
   TriggerConfig fTriggerConfig;
   Prescale fPrescale;

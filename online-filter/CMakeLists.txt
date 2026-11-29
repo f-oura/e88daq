@@ -25,7 +25,7 @@ add_library(e88filter_format STATIC
 target_include_directories(e88filter_format PUBLIC ${E88_ONLINE_ANALYZER_DIR}/core ${E88_ONLINE_ANALYZER_DIR}/experiments)
 target_include_directories(e88filter_format SYSTEM PUBLIC ${NESTDAQ_USER_IMPL_DIR})
 
-add_library(e88filter_core STATIC core/ScPairFilter.cc core/TriggerFilter.cc core/Params.cc core/ScFilterRun.cc core/RunSettings.cc)
+add_library(e88filter_core STATIC core/ScPairFilter.cc core/ScMrpcFilter.cc core/TriggerFilter.cc core/Params.cc core/ScFilterRun.cc core/RunSettings.cc)
 target_include_directories(e88filter_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/core)
 target_link_libraries(e88filter_core PUBLIC e88filter_format)
 target_compile_options(e88filter_core PRIVATE ${WARN})
@@ -85,3 +85,8 @@ target_include_directories(test_trigger_filter PRIVATE ${E88_ONLINE_ANALYZER_DIR
 target_link_libraries(test_trigger_filter PRIVATE e88filter_core)
 target_compile_options(test_trigger_filter PRIVATE ${WARN})
 add_test(NAME test_trigger_filter COMMAND test_trigger_filter WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+add_executable(test_scmrpc_filter test/test_scmrpc_filter.cc)
+target_include_directories(test_scmrpc_filter PRIVATE ${E88_ONLINE_ANALYZER_DIR}/test)
+target_link_libraries(test_scmrpc_filter PRIVATE e88filter_core)
+target_compile_options(test_scmrpc_filter PRIVATE ${WARN})
+add_test(NAME test_scmrpc_filter COMMAND test_scmrpc_filter WORKING_DIRECTORY ${CMAKE_BINARY_DIR})

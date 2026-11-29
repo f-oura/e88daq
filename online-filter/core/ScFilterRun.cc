@@ -34,7 +34,9 @@ bool ScFilterRun::Begin(const ScFilterOptions& options, std::uint64_t run, const
   fParams = Parameters{};
   fConfig = ScPairConfig{};
   fTriggerConfig = TriggerConfig{};
+  fScMrpcConfig = ScMrpcConfig{};
   if (options.kind == FilterKind::kSc && !BeginSc(options, run, error)) return false;
+  if (options.kind == FilterKind::kScMrpc && !BeginScMrpc(options, run, error)) return false;
   if (options.kind == FilterKind::kTrigger && !BeginTrigger(options, run, error)) return false;
   struct stat st;
   if (::stat(marksPath.c_str(), &st) == 0) {
@@ -46,7 +48,7 @@ bool ScFilterRun::Begin(const ScFilterOptions& options, std::uint64_t run, const
     error = "cannot create " + marksPath;
     return false;
   }
-  fMarks << "# input_index\ttime_frame_id\toutput_index\treasons\tsc_counters\tfirst_module\tfirst_segment\ttrigger_edges\n";
+  fMarks << "# input_index\ttime_frame_id\toutput_index\treasons\tsc_counters\tfirst_module\tfirst_segment\ttrigger_edges\tmrpc_pairs\tsc_mrpc_coincidences\n";
   return true;
 }
 
@@ -59,6 +61,30 @@ bool ScFilterRun::BeginSc(const ScFilterOptions& options, std::uint64_t run, std
   fConfig.modules = options.modules;
   if (!fFilter.Configure(fParams.detectors, fParams.channels, fConfig, error)) {
     error += " (window and LSB come from the options or from sc_pair_window and tdc_lsb_ns of the settings)";
+    return false;
+  }
+  return true;
+}
+
+bool ScFilterRun::BeginScMrpc(const ScFilterOptions& options, std::uint64_t run, std::string& error) {
+  if (!LoadParameters(options.param, run, fParams, error)) return false;
+  const auto& st = fParams.settings;
+  fScMrpcConfig.scPairNs = options.windowNs > 0 ? options.windowNs : st.Number("sc_pair_window", 0, -1);
+  fScMrpcConfig.mrpcPairNs = options.mrpcWindowNs > 0 ? options.mrpcWindowNs : st.Number("mrpc_pair_window", 0, -1);
+  fScMrpcConfig.tdcLsbNs = options.tdcLsbNs > 0 ? options.tdcLsbNs : st.Number("tdc_lsb_ns", 0, -1);
+  fScMrpcConfig.b2ttDataType = static_cast<int>(st.Integer("b2tt_data_type", 0, -1));
+  if (options.haveScMrpcWindow) {
+    fScMrpcConfig.coincidenceLoNs = options.scMrpcLoNs;
+    fScMrpcConfig.coincidenceHiNs = options.scMrpcHiNs;
+  } else if (st.Has("e88sw_mrpc")) {
+    fScMrpcConfig.coincidenceLoNs = st.Number("e88sw_mrpc", 0, 0);
+    fScMrpcConfig.coincidenceHiNs = st.Number("e88sw_mrpc", 1, 0);
+  } else {
+    error = "no SC-MRPC coincidence window: give --sc-mrpc-window LO,HI or e88sw_mrpc in the settings";
+    return false;
+  }
+  if (!fScMrpc.Configure(fParams.detectors, fParams.channels, fScMrpcConfig, error)) {
+    error += " (windows and LSB come from the options or from sc_pair_window, mrpc_pair_window, e88sw_mrpc and tdc_lsb_ns of the settings)";
     return false;
   }
   return true;
@@ -77,10 +103,26 @@ bool ScFilterRun::Process(const std::uint8_t* data, std::size_t size) {
   std::string reasons;
   ScPairResult r;
   TriggerResult t;
+  ScMrpcResult m;
   std::uint32_t tfId = 0;
   if (size >= sizeof(::TimeFrame::Header)) tfId = reinterpret_cast<const ::TimeFrame::Header*>(data)->timeFrameId;
   if (fOptions.kind == FilterKind::kPrescale) {
     // The content is not read: a plain prescale keeps whatever it selects.
+  } else if (fOptions.kind == FilterKind::kScMrpc) {
+    if (!nda::format::ParseTimeFrame(data, size, fView, fLastError)) {
+      ++fCounts.malformed;
+      reasons = "malformed";  // never drop what cannot be judged
+    } else {
+      m = fScMrpc.Judge(fView);
+      fCounts.scLeading += m.leading;
+      fCounts.scPairsSeen += m.scPairs;
+      fCounts.mrpcPairsSeen += m.mrpcPairs;
+      r.counters = m.scPairs;  // the marks column sc_counters holds the SC pairs for this kind
+      if (m.pass) {
+        ++fCounts.scMrpcPass;
+        reasons = "scmrpc";
+      }
+    }
   } else if (fOptions.kind == FilterKind::kTrigger) {
     if (!nda::format::ParseTimeFrame(data, size, fView, fLastError)) {
       ++fCounts.malformed;
@@ -112,7 +154,7 @@ bool ScFilterRun::Process(const std::uint8_t* data, std::size_t size) {
   }
   if (reasons.empty()) return false;
   fMarks << index << '\t' << tfId << '\t' << fCounts.kept << '\t' << reasons << '\t' << r.counters << '\t' << r.module
-         << '\t' << r.segment << '\t' << t.edges << '\n';
+         << '\t' << r.segment << '\t' << t.edges << '\t' << m.mrpcPairs << '\t' << m.coincidences << '\n';
   ++fCounts.kept;
   fCounts.bytesOut += size;
   return true;
@@ -132,6 +174,12 @@ std::string ScFilterRun::End(const std::vector<std::pair<std::string, std::strin
     js << ",\n  \"window_ns\": " << fConfig.windowNs << ",\n  \"tdc_lsb_ns\": " << fConfig.tdcLsbNs
      << ",\n  \"b2tt_data_type\": " << fConfig.b2ttDataType << ",\n  \"sc_counters\": " << fFilter.Counters().size()
      << ",\n  \"sc_channels\": " << fFilter.ChannelsUsed();
+  if (fOptions.kind == FilterKind::kScMrpc)
+    js << ",\n  \"sc_pair_window_ns\": " << fScMrpcConfig.scPairNs << ",\n  \"mrpc_pair_window_ns\": "
+       << fScMrpcConfig.mrpcPairNs << ",\n  \"sc_mrpc_window_ns\": [" << fScMrpcConfig.coincidenceLoNs << ", "
+       << fScMrpcConfig.coincidenceHiNs << "],\n  \"tdc_lsb_ns\": " << fScMrpcConfig.tdcLsbNs
+       << ",\n  \"b2tt_data_type\": " << fScMrpcConfig.b2ttDataType << ",\n  \"sc_counters\": " << fScMrpc.ScCounters()
+       << ",\n  \"mrpc_counters\": " << fScMrpc.MrpcCounters() << ",\n  \"sc_mrpc_channels\": " << fScMrpc.ChannelsUsed();
   if (fOptions.kind == FilterKind::kTrigger) {
     js << ",\n  \"trigger_channels\": " << fTrigger.ChannelsUsed() << ",\n  \"trigger_segments\": [";
     for (std::size_t i = 0; i < fTriggerConfig.segments.size(); ++i) js << (i ? ", " : "") << fTriggerConfig.segments[i];
@@ -148,7 +196,8 @@ std::string ScFilterRun::End(const std::vector<std::pair<std::string, std::strin
     first = false;
   }
   js << "},\n  \"prescaled\": " << c.prescaled << ",\n  \"prescale_only\": " << c.prescaleOnly
-     << ",\n  \"trigger_pass\": " << c.triggerPass << ",\n  \"trigger_leading_edges\": " << c.triggerEdges
+     << ",\n  \"sc_mrpc_pass\": " << c.scMrpcPass << ",\n  \"sc_pairs\": " << c.scPairsSeen
+     << ",\n  \"mrpc_pairs\": " << c.mrpcPairsSeen << ",\n  \"trigger_pass\": " << c.triggerPass << ",\n  \"trigger_leading_edges\": " << c.triggerEdges
      << ",\n  \"malformed_kept\": " << c.malformed << ",\n  \"sc_leading_edges\": " << c.scLeading
      << ",\n  \"bytes_in\": " << c.bytesIn << ",\n  \"bytes_out\": " << c.bytesOut << "\n}\n";
   return js.str();

@@ -11,6 +11,8 @@ class RunSettingsTests(unittest.TestCase):
     def test_write_and_read(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / 'run-settings.txt'
+            m.write(p, 'scmrpc', 30)
+            self.assertEqual(m.read(p), {'kind': 'scmrpc', 'prescale': 30})
             m.write(p, 'trigger', 20)
             self.assertEqual(m.read(p), {'kind': 'trigger', 'prescale': 20})
             m.write(p, 'prescale', 10)
