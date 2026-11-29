@@ -14,6 +14,10 @@ check finds missing, unknown, duplicated, and out-of-range keys. The upstream pr
 when they need them and stop at the first missing one, after the registers before it have been written,
 so write always runs check first and refuses a file with errors.
 
+With --state-dir DIR (or HUL_TRIGGER_STATE), every write also leaves DIR/last-register.json or DIR/last-nimio.json:
+the time, the result, the parameter file and its SHA-256, and where the copy and the report are. The run list of a
+run (run-control) reads these to name the HUL settings used. Writes made by hand with the upstream programs are not seen.
+
 write and version run the program in a new evidence directory DIR (it must not exist): the parameter
 file is copied there with its SHA-256, the program's read-back log lands there, and report.json records
 the command, the output, every written and read-back value, and the result. write asks for confirmation
@@ -237,6 +241,14 @@ def cmd_write(a):
     if verdict['result'] == 'FAILED':
         report['note'] = f'the board may be partially configured; {log_name} lists the registers written before the failure'
     (out / 'report.json').write_text(json.dumps(report, indent=2) + '\n')
+    if a.state_dir:
+        state = {'kind': a.kind, 'result': verdict['result'], 'time': time.time(), 'time_iso': time.strftime('%Y-%m-%dT%H:%M:%S%z'),
+                 'param_source': str(Path(a.param).resolve()), 'param_sha256': digest, 'param_copy': str((out / copy.name).resolve()),
+                 'report': str((out / 'report.json').resolve()), 'commit': info.get('commit')}
+        Path(a.state_dir).mkdir(parents=True, exist_ok=True)
+        tmp = Path(a.state_dir) / f'.last-{a.kind}.json.tmp'
+        tmp.write_text(json.dumps(state, indent=2) + '\n')
+        tmp.replace(Path(a.state_dir) / f'last-{a.kind}.json')
     for m in verdict['mismatches']:
         print(f"#E: {m['label']}: wrote {m['written']}, read back {m['read']}")
     for e in verdict['errors']:
@@ -251,6 +263,7 @@ def main():
     p.add_argument('--software', default=os.environ.get('HUL_TRIGGER_SOFTWARE', str(HERE / 'software')),
                    help='output directory of build-tools.sh (default: hul/trigger/software)')
     p.add_argument('--timeout', type=float, default=120, help='seconds before the program is stopped')
+    p.add_argument('--state-dir', default=os.environ.get('HUL_TRIGGER_STATE'), help='write last-<kind>.json here after every write (default: HUL_TRIGGER_STATE)')
     sub = p.add_subparsers(dest='action', required=True)
     c = sub.add_parser('check')
     c.add_argument('kind', choices=KINDS)

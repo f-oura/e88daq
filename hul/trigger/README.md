@@ -52,6 +52,9 @@ hul/trigger/trgctl.py write nimio hul/trigger/param/nimio.txt --out <new-dir>
 - The programs in `software/bin/` can also be run by hand, as in the upstream instructions, but then nothing is checked
   or recorded. Run them in a scratch directory: they write their read-back log (`last.log`, `nimio.log`) to the current directory
   (Git ignores these two names under `hul/trigger/`).
+- `--state-dir <dir>` (or `HUL_TRIGGER_STATE`) makes every write also leave `<dir>/last-register.json` or `last-nimio.json`: the time, the result,
+  the parameter file and its SHA-256, and where the copy and the report are. The run list entries of `run-control` read them to name
+  the HUL settings of a run. Writes made by hand with the upstream programs are not seen.
 - Nothing is retried. `ReconfigFPGA` is built but not wrapped.
 
 ## Tests

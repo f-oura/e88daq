@@ -121,6 +121,14 @@ class EndToEndTests(unittest.TestCase):
                 self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
                 self.assertEqual(self.report(name)['result'], 'OK')
 
+    def test_state_file_names_the_parameter_file_used(self):
+        state = self.dir / 'state'
+        p = self.trgctl('--state-dir', str(state), 'write', 'nimio', str(PARAMS / 'nimio-clock10k.txt'), '--out', str(self.dir / 's'), '--yes')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        st = json.loads((state / 'last-nimio.json').read_text())
+        self.assertEqual(st['result'], 'OK'); self.assertEqual(st['param_sha256'], trgctl.sha256(PARAMS / 'nimio-clock10k.txt'))
+        self.assertTrue(pathlib.Path(st['param_copy']).is_file()); self.assertFalse((state / 'last-register.json').exists())
+
     def test_readback_mismatch_is_reported(self):
         self.board.stuck[(0x2, 0xa00)] = 7  # RGN2A::DELAY_BH1_BEAM
         p = self.trgctl('write', 'register', str(self.ref / 'param' / 'example.txt'), '--out', str(self.dir / 'm'), '--yes')
