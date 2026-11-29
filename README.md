@@ -62,3 +62,5 @@ Under construction. The TimeFrameBuilder chain takes any number of data sources 
 The online analyzer runs with a session (on the run file, or on the data stream when no file is written) and the online filters
 run on the TimeFrameBuilder side output; both have been tested by replaying saved data. The HUL trigger tools write and read back the registers; they have been tested against a loopback responder and on the board, where every read-back value matched.
 The 2D matrix tools and run lists are being added.
+
+Board preparation checks the route/source and firmware registers directly. It does not require a cached ARP entry or a matching configured MAC address, so a replacement board can use the same endpoint.
