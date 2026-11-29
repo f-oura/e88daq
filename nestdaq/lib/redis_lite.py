@@ -58,6 +58,20 @@ def command(port, *args, host='127.0.0.1', timeout=2.0):
             return decode(f)
 
 
+def commands(port, sequence, db=None, host='127.0.0.1', timeout=5.0):
+    """Replies to a list of commands sent over one connection (after SELECT db when given)."""
+    with socket.create_connection((host, int(port)), timeout=timeout) as sock:
+        with sock.makefile('rb') as f:
+            if db is not None:
+                sock.sendall(encode('SELECT', db))
+                decode(f)
+            replies = []
+            for args in sequence:
+                sock.sendall(encode(*args))
+                replies.append(decode(f))
+            return replies
+
+
 def chain_port(output_dir):
     """Port of the session Redis from <output>/redis.conf (written by run-timeframe-chain.py)."""
     for line in (Path(output_dir) / 'redis.conf').read_text().splitlines():
