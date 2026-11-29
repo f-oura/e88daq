@@ -68,7 +68,7 @@ class ScFilterDevice : public fair::mq::Device {
     if (fMarksDir.empty()) throw std::runtime_error("--marks-dir is required");
     fOptions = e88filter::ScFilterOptions{};
     if (!e88filter::ParseKind(fConfig->GetProperty<std::string>(OptionKey::Kind), fOptions.kind))
-      throw std::runtime_error("--kind must be sc, scmrpc, scmrpcslim, trigger or prescale");
+      throw std::runtime_error("--kind must be sc, sc-mrpc, sc-mrpc-pairs, trigger or prescale");
     fOptions.prescale = std::stoull(fConfig->GetProperty<std::string>(OptionKey::Prescale));
     fOptions.prescaleOffset = std::stoull(fConfig->GetProperty<std::string>(OptionKey::PrescaleOffset));
     if (fOptions.prescale == 0) throw std::runtime_error("--prescale N (N >= 1) is required: an unbiased prescale is always mixed in");
@@ -165,7 +165,7 @@ class ScFilterDevice : public fair::mq::Device {
     if (!fFilter.Process(frame, size)) return true;
     std::size_t outSize = size;
     const std::uint8_t* kept = fFilter.Output(frame, outSize);
-    if (kept != frame) {  // scmrpcslim: send the rewritten time frame as one message
+    if (kept != frame) {  // sc-mrpc-pairs: send the rewritten time frame as one message
       fair::mq::Parts rewritten;
       auto msg = NewMessage(outSize);
       std::memcpy(msg->GetData(), kept, outSize);
@@ -234,9 +234,9 @@ void addCustomOptions(bpo::options_description& options) {
     (OptionKey::Modules, bpo::value<std::string>()->default_value(""),
      "Comma-separated SC modules (default: every SC plane with two sides)")
     (OptionKey::MrpcWindow, bpo::value<std::string>()->default_value("-1"),
-     "scmrpc: max |t(up) - t(down)| of an MRPC pair [ns] (default: mrpc_pair_window of the settings)")
+     "sc-mrpc: max |t(up) - t(down)| of an MRPC pair [ns] (default: mrpc_pair_window of the settings)")
     (OptionKey::ScMrpcWindow, bpo::value<std::string>()->default_value(""),
-     "scmrpc: t(MRPC pair) - t(SC pair) in [LO,HI] ns (default: e88sw_mrpc of the settings)")
+     "sc-mrpc: t(MRPC pair) - t(SC pair) in [LO,HI] ns (default: e88sw_mrpc of the settings)")
     (OptionKey::TriggerSegments, bpo::value<std::string>()->default_value(""),
      "Comma-separated segments of the TRIG plane for --kind trigger (default: every mapped segment)")
     (OptionKey::Param, bpo::value<std::string>()->default_value(""), "E88 parameter index (param_index v1)")

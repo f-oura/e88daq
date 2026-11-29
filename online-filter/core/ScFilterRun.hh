@@ -1,15 +1,15 @@
 // One run of a filter, shared by the file versions and the FairMQ device. Five kinds:
 //   sc        SC coincidence filter with the unbiased prescale: loads the E88 parameters for the run and keeps the
 //             time frames with an SC up/down pair, and the prescaled ones
-//   scmrpc    SC and MRPC coincidence with the unbiased prescale: keeps the time frames with an SC pair and an MRPC pair
+//   sc-mrpc    SC and MRPC coincidence with the unbiased prescale: keeps the time frames with an SC pair and an MRPC pair
 //             (up and down of a counter) whose mean times are within the SC-MRPC window (SC-OR and MRPC-OR), and the prescaled ones
-//   scmrpcslim  the same selection as scmrpc, and in the time frames kept for the coincidence the SC and MRPC hits that formed
+//   sc-mrpc-pairs  the same selection as sc-mrpc, and in the time frames kept for the coincidence the SC and MRPC hits that formed
 //             no up/down pair are removed (the prescaled time frames are kept whole)
 //   trigger   E88 trigger filter with the unbiased prescale: keeps the time frames with a leading edge of the trigger
 //             (TRIG module 0, layer 0: Trigger PS OR A or B), and the prescaled ones
 //   prescale  plain prescale: keeps one time frame out of N by position; no parameters, the content is not read
 // It writes the marks of the kept time frames and the summary. The caller writes or sends what Output() returns for a kept time
-// frame: the time frame itself, except for scmrpcslim.
+// frame: the time frame itself, except for sc-mrpc-pairs.
 // This file depends on neither ROOT nor FairMQ.
 #pragma once
 
@@ -28,36 +28,36 @@
 
 namespace e88filter {
 
-enum class FilterKind { kSc, kPrescale, kTrigger, kScMrpc, kScMrpcSlim };
+enum class FilterKind { kSc, kPrescale, kTrigger, kScMrpc, kScMrpcPairs };
 inline const char* KindName(FilterKind k) {
-  return k == FilterKind::kSc ? "sc_pair" : k == FilterKind::kTrigger ? "trigger" : k == FilterKind::kScMrpc ? "sc_mrpc" : k == FilterKind::kScMrpcSlim ? "sc_mrpc_slim" : "prescale";
+  return k == FilterKind::kSc ? "sc_pair" : k == FilterKind::kTrigger ? "trigger" : k == FilterKind::kScMrpc ? "sc_mrpc" : k == FilterKind::kScMrpcPairs ? "sc_mrpc_pairs" : "prescale";
 }
-// The word of the options and of the run settings: sc, prescale or trigger.
+// The word of the options and of the run settings (the names ParseKind takes, the current ones).
 inline const char* KindToken(FilterKind k) {
-  return k == FilterKind::kSc ? "sc" : k == FilterKind::kTrigger ? "trigger" : k == FilterKind::kScMrpc ? "scmrpc" : k == FilterKind::kScMrpcSlim ? "scmrpcslim" : "prescale";
+  return k == FilterKind::kSc ? "sc" : k == FilterKind::kTrigger ? "trigger" : k == FilterKind::kScMrpc ? "sc-mrpc" : k == FilterKind::kScMrpcPairs ? "sc-mrpc-pairs" : "prescale";
 }
-// "sc", "scmrpc", "scmrpcslim", "prescale" or "trigger"; false for anything else.
+// "sc", "sc-mrpc", "sc-mrpc-pairs", "prescale" or "trigger"; false for anything else.
 inline bool ParseKind(const std::string& s, FilterKind& k) {
   if (s == "sc") k = FilterKind::kSc;
   else if (s == "prescale") k = FilterKind::kPrescale;
   else if (s == "trigger") k = FilterKind::kTrigger;
-  else if (s == "scmrpc") k = FilterKind::kScMrpc;
-  else if (s == "scmrpcslim") k = FilterKind::kScMrpcSlim;
+  else if (s == "sc-mrpc" || s == "scmrpc") k = FilterKind::kScMrpc;  // "scmrpc": the first name of the kind
+  else if (s == "sc-mrpc-pairs" || s == "scmrpcslim") k = FilterKind::kScMrpcPairs;
   else return false;
   return true;
 }
 // Suffix of the output names: run<NNNNNN>_<suffix>.dat
 inline const char* KindSuffix(FilterKind k) {
-  return k == FilterKind::kSc ? "sc" : k == FilterKind::kTrigger ? "trig" : k == FilterKind::kScMrpc ? "scm" : k == FilterKind::kScMrpcSlim ? "scms" : "ps";
+  return k == FilterKind::kSc ? "sc" : k == FilterKind::kTrigger ? "trig" : k == FilterKind::kScMrpc ? "sc-mrpc" : k == FilterKind::kScMrpcPairs ? "sc-mrpc-pairs" : "ps";
 }
 
 struct ScFilterOptions {
   FilterKind kind = FilterKind::kSc;
-  ParamOptions param;         // sc, scmrpc and trigger
+  ParamOptions param;         // sc, sc-mrpc and trigger
   double windowNs = -1;        // <= 0: sc_pair_window of the settings
-  double mrpcWindowNs = -1;    // scmrpc: <= 0: mrpc_pair_window of the settings
-  bool haveScMrpcWindow = false;  // scmrpc: false: e88sw_mrpc of the settings
-  double scMrpcLoNs = 0, scMrpcHiNs = 0;  // scmrpc: t(MRPC pair) - t(SC pair) in [lo, hi]
+  double mrpcWindowNs = -1;    // sc-mrpc: <= 0: mrpc_pair_window of the settings
+  bool haveScMrpcWindow = false;  // sc-mrpc: false: e88sw_mrpc of the settings
+  double scMrpcLoNs = 0, scMrpcHiNs = 0;  // sc-mrpc: t(MRPC pair) - t(SC pair) in [lo, hi]
   double tdcLsbNs = -1;        // <= 0: tdc_lsb_ns of the settings
   std::vector<int> modules;    // SC modules; empty: every SC plane with two sides
   std::vector<int> triggerSegments;  // trigger: segments of TRIG module 0, layer 0; empty: every mapped segment
@@ -68,9 +68,9 @@ struct ScFilterOptions {
 struct ScFilterCounts {
   std::uint64_t received = 0, kept = 0, scPass = 0, prescaled = 0, prescaleOnly = 0, malformed = 0;
   std::uint64_t bytesIn = 0, bytesOut = 0, scLeading = 0;
-  std::uint64_t scMrpcPass = 0, scPairsSeen = 0, mrpcPairsSeen = 0;  // scmrpc kind
-  std::uint64_t slimFrames = 0;  // scmrpcslim: time frames written without the unpaired hits
-  ScMrpcPruneResult pruned;      // scmrpcslim: hits of those time frames, summed
+  std::uint64_t scMrpcPass = 0, scPairsSeen = 0, mrpcPairsSeen = 0;  // sc-mrpc kind
+  std::uint64_t prunedFrames = 0;  // sc-mrpc-pairs: time frames written without the unpaired hits
+  ScMrpcPruneResult pruned;      // sc-mrpc-pairs: hits of those time frames, summed
   std::uint64_t triggerPass = 0, triggerEdges = 0;  // trigger kind: time frames with an edge, edges seen
   std::map<int, std::uint64_t> passByFirstModule;
 };
@@ -81,7 +81,7 @@ class ScFilterRun {
   bool Begin(const ScFilterOptions& options, std::uint64_t run, const std::string& marksPath, std::string& error);
   // Judges one time frame (8-byte aligned). Returns true when it is kept; the mark is then written.
   bool Process(const std::uint8_t* data, std::size_t size);
-  // The bytes to write or send for the time frame just kept by Process(): `data` itself, or for scmrpcslim the copy
+  // The bytes to write or send for the time frame just kept by Process(): `data` itself, or for sc-mrpc-pairs the copy
   // without the unpaired SC and MRPC hits (valid until the next Process()). `size` is the input size on entry, the output size on return.
   const std::uint8_t* Output(const std::uint8_t* data, std::size_t& size) const {
     if (!fUsePruned) return data;

@@ -263,8 +263,8 @@
                 <form class="flex-row" style="margin-top: 6px;" onsubmit="return ApplyFilterSettings()">
                     <select id="filter-kind">
                         <option value="sc">SC up/down coincidence + prescale</option>
-                        <option value="scmrpc">SC and MRPC coincidence (SC-OR x MRPC-OR) + prescale</option>
-                        <option value="scmrpcslim">SC and MRPC coincidence, unpaired SC/MRPC hits removed + prescale</option>
+                        <option value="sc-mrpc">SC and MRPC coincidence (SC-OR x MRPC-OR) + prescale</option>
+                        <option value="sc-mrpc-pairs">SC and MRPC coincidence, unpaired SC/MRPC hits removed + prescale</option>
                         <option value="trigger">E88 trigger (PS OR A or B) + prescale</option>
                         <option value="prescale">prescale only</option>
                         <option value="off">off (keep nothing)</option>
@@ -595,7 +595,7 @@
                 .then(j => { recording = j; UpdateRecording(); });
         }
 
-        const FILTER_NAMES = {sc: 'SC coincidence + prescale', scmrpc: 'SC x MRPC coincidence + prescale', scmrpcslim: 'SC x MRPC coincidence, unpaired hits removed + prescale', trigger: 'E88 trigger + prescale', prescale: 'prescale only', off: 'off'};
+        const FILTER_NAMES = {sc: 'SC coincidence + prescale', sc-mrpc: 'SC x MRPC coincidence + prescale', sc-mrpc-pairs: 'SC x MRPC coincidence, unpaired hits removed + prescale', trigger: 'E88 trigger + prescale', prescale: 'prescale only', off: 'off'};
         let latestFilter = null, latestComment = null;
 
         function FilterText(kind, prescale) { return (FILTER_NAMES[kind] || kind) + (kind === 'off' ? '' : ', 1 of ' + prescale); }

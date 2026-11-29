@@ -1,4 +1,4 @@
-// Unit test of the removal of unpaired SC and MRPC hits (ScMrpcFilter::Prune and the run with kind scmrpcslim).
+// Unit test of the removal of unpaired SC and MRPC hits (ScMrpcFilter::Prune and the run with kind sc-mrpc-pairs).
 // Detector definition as in test_scmrpc_filter: SC segment s up on ch 2s, down on ch 2s+1; MRPC segment s on ch 20+2s, 21+2s; AC on ch 40.
 #include <cstdio>
 #include <fstream>
@@ -135,7 +135,7 @@ int main() {
   // The run: the coincident time frame is written without the unpaired hits, the prescaled one whole, others not at all.
   std::ofstream("ss_set.txt") << "#! format settings v1\ntdc_lsb_ns 0.0009765625\nsc_pair_window 50\nmrpc_pair_window 50\ne88sw_mrpc -50 50\n";
   e88filter::ScFilterOptions o;
-  o.kind = e88filter::FilterKind::kScMrpcSlim;
+  o.kind = e88filter::FilterKind::kScMrpcPairs;
   o.prescale = 4;
   o.prescaleOffset = 1;
   o.param.detectorDef = "ss_det.txt";
@@ -145,7 +145,7 @@ int main() {
   std::remove("ss.marks.tsv");
   CHECK(run.Begin(o, 20, "ss.marks.tsv", error));
   const auto lone = BuildTimeFrame(100, {Stf{kFem, ::SubTimeFrame::TDC64H, 0, -1, {Hbf({L(0, 500), Tr(0, 500)}, 100)}}});
-  int slim = 0, whole = 0;
+  int pruned = 0, whole = 0;
   for (int i = 0; i < 8; ++i) {
     const auto& t = i % 4 == 0 ? tf : lone;  // index 0, 4: coincident; index 1, 5: prescaled (offset 1)
     const auto* d = reinterpret_cast<const std::uint8_t*>(t.data());
@@ -153,25 +153,25 @@ int main() {
     std::size_t sz = Bytes(t);
     const std::uint8_t* kept = run.Output(d, sz);
     if (i % 4 == 0) {
-      ++slim;
+      ++pruned;
       CHECK(kept != d && sz == out.size());
     } else {
       ++whole;
       CHECK(kept == d && sz == Bytes(t));
     }
   }
-  CHECK_EQ(slim, 2);
+  CHECK_EQ(pruned, 2);
   CHECK_EQ(whole, 2);
-  CHECK_EQ(run.Counts().slimFrames, std::uint64_t{2});
+  CHECK_EQ(run.Counts().prunedFrames, std::uint64_t{2});
   CHECK_EQ(run.Counts().bytesOut, std::uint64_t{2} * out.size() + 2 * Bytes(lone));
   const std::string summary = run.End();
-  CHECK(summary.find("\"filter\": \"sc_mrpc_slim\"") != std::string::npos);
-  CHECK(summary.find("\"slim_leading_dropped\": 10") != std::string::npos);
+  CHECK(summary.find("\"filter\": \"sc_mrpc_pairs\"") != std::string::npos);
+  CHECK(summary.find("\"pruned_leading_dropped\": 10") != std::string::npos);
   std::remove("ss.marks.tsv");
   e88filter::FilterKind k;
-  CHECK(e88filter::ParseKind("scmrpcslim", k) && k == e88filter::FilterKind::kScMrpcSlim);
-  CHECK(std::string(e88filter::KindSuffix(k)) == "scms");
+  CHECK(e88filter::ParseKind("sc-mrpc-pairs", k) && k == e88filter::FilterKind::kScMrpcPairs);
+  CHECK(std::string(e88filter::KindSuffix(k)) == "sc-mrpc-pairs");
   for (const char* x : {"ss_det.txt", "ss_map.txt", "ss_set.txt"}) std::remove(x);
-  std::cout << (gFailures ? "test_scmrpc_slim: FAIL\n" : "test_scmrpc_slim: PASS\n");
+  std::cout << (gFailures ? "test_scmrpc_pairs: FAIL\n" : "test_scmrpc_pairs: PASS\n");
   return gFailures ? 1 : 0;
 }

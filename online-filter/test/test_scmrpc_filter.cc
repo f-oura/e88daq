@@ -1,4 +1,4 @@
-// Unit test of the SC and MRPC coincidence filter and of the run with kind scmrpc, on time frames built in memory.
+// Unit test of the SC and MRPC coincidence filter and of the run with kind sc-mrpc, on time frames built in memory.
 // Detector definition: SC module 0 and MRPC module 0, 4 segments x 2 sides each, and an AC plane, on one front-end module.
 // SC segment s: up on ch 2s, down on ch 2s+1. MRPC segment s: up on ch 20+2s, down on ch 21+2s. AC on ch 40.
 #include <cstdio>
@@ -161,7 +161,7 @@ int main() {
     CHECK(error.find("no channel of the MRPC") != std::string::npos);
   }
 
-  // A run with kind scmrpc: the coincident time frames and the prescaled ones are kept, with the reasons in the marks.
+  // A run with kind sc-mrpc: the coincident time frames and the prescaled ones are kept, with the reasons in the marks.
   {
     std::ofstream("sm_set.txt") << "#! format settings v1\ntdc_lsb_ns 0.0009765625\nb2tt_data_type 0x2b\nsc_pair_window 50\n"
                                    "mrpc_pair_window 50\ne88sw_mrpc -50 50\n";
@@ -201,7 +201,7 @@ int main() {
     CHECK(line.find("sc_mrpc_coincidences") != std::string::npos);
     int scmLines = 0, psLines = 0;
     while (std::getline(marks, line)) {
-      if (line.find("\tscmrpc") != std::string::npos) {
+      if (line.find("\tsc-mrpc") != std::string::npos) {
         ++scmLines;
         CHECK(line.size() > 4 && line.substr(line.size() - 4) == "\t1\t1");  // one MRPC pair, one coincidence
       }
@@ -230,9 +230,14 @@ int main() {
   }
   {  // run settings accept the kind
     e88filter::RunSettings s{"sc", 100};
-    std::ofstream("sm_rs.txt") << "kind scmrpc\nprescale 50\n";
+    std::ofstream("sm_rs.txt") << "kind sc-mrpc\nprescale 50\n";
     CHECK(e88filter::ReadRunSettings("sm_rs.txt", s, error));
-    CHECK(s.kind == "scmrpc" && s.prescale == 50);
+    CHECK(s.kind == "sc-mrpc" && s.prescale == 50);
+    std::ofstream("sm_rs.txt") << "kind scmrpcslim\nprescale 7\n";  // the first name of the kind
+    CHECK(e88filter::ReadRunSettings("sm_rs.txt", s, error));
+    CHECK(s.kind == "sc-mrpc-pairs" && s.prescale == 7);
+    e88filter::FilterKind fk;
+    CHECK(e88filter::ParseKind("scmrpc", fk) && fk == e88filter::FilterKind::kScMrpc);
     std::remove("sm_rs.txt");
   }
   for (const char* f : {"sm_det.txt", "sm_map.txt", "sm_map2.txt", "sm_set.txt", "sm_set2.txt"}) std::remove(f);

@@ -11,10 +11,12 @@ class RunSettingsTests(unittest.TestCase):
     def test_write_and_read(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / 'run-settings.txt'
-            m.write(p, 'scmrpc', 30)
-            self.assertEqual(m.read(p), {'kind': 'scmrpc', 'prescale': 30})
-            m.write(p, 'scmrpcslim', 30)
-            self.assertEqual(m.read(p), {'kind': 'scmrpcslim', 'prescale': 30})
+            m.write(p, 'sc-mrpc', 30)
+            self.assertEqual(m.read(p), {'kind': 'sc-mrpc', 'prescale': 30})
+            m.write(p, 'sc-mrpc-pairs', 30)
+            self.assertEqual(m.read(p), {'kind': 'sc-mrpc-pairs', 'prescale': 30})
+            m.write(p, 'scmrpcslim', 30)  # the first name is read as the current one
+            self.assertEqual(m.read(p), {'kind': 'sc-mrpc-pairs', 'prescale': 30})
             m.write(p, 'trigger', 20)
             self.assertEqual(m.read(p), {'kind': 'trigger', 'prescale': 20})
             m.write(p, 'prescale', 10)

@@ -1,4 +1,4 @@
-// File version of the filters: the SC coincidence filter (--kind sc, default of e88-sc-filter), the SC and MRPC coincidence filter (--kind scmrpc), the trigger filter (--kind trigger) and the plain
+// File version of the filters: the SC coincidence filter (--kind sc, default of e88-sc-filter), the SC and MRPC coincidence filter (--kind sc-mrpc), the trigger filter (--kind trigger) and the plain
 // prescale (--kind prescale, default of e88-prescale-filter, built from this file).
 //
 // SC coincidence filter:
@@ -34,10 +34,10 @@ namespace {
 void Usage() {
   std::cerr <<
       "usage: " E88_FILTER_NAME " --input RUN.dat --output OUT.dat --prescale N [options]\n"
-      "  --kind sc|scmrpc|scmrpcslim|trigger|prescale\n"
-      "                          scmrpcslim: as scmrpc, and in the time frames kept for the coincidence the SC and MRPC hits that\n"
+      "  --kind sc|sc-mrpc|sc-mrpc-pairs|trigger|prescale\n"
+      "                          sc-mrpc-pairs: as sc-mrpc, and in the time frames kept for the coincidence the SC and MRPC hits that\n"
       "                          formed no up/down pair are removed (prescaled time frames are kept whole)\n"
-      "                          scmrpc: an SC pair and an MRPC pair (up and down of a counter) whose mean times are within the\n"
+      "                          sc-mrpc: an SC pair and an MRPC pair (up and down of a counter) whose mean times are within the\n"
       "                          SC-MRPC window (SC-OR and MRPC-OR), and prescale\n"
       "                          sc: SC up/down coincidence and prescale; trigger: a leading edge of the E88 trigger\n"
       "                          (TRIG module 0, layer 0) and prescale; prescale: only the prescale, no parameters\n"
@@ -54,8 +54,8 @@ void Usage() {
       "  --run N                 run number for the index (default: from the FileSink header)\n"
       "  --window NS             max |t(up) - t(down)| (default: sc_pair_window of the settings)\n"
       "  --tdc-lsb-ns X          HR-TDC LSB (default: tdc_lsb_ns of the settings)\n"
-      "  --mrpc-window NS        scmrpc: max |t(up) - t(down)| of an MRPC pair [ns] (default: mrpc_pair_window of the settings)\n"
-      "  --sc-mrpc-window LO,HI  scmrpc: t(MRPC pair) - t(SC pair) in [LO, HI] ns (default: e88sw_mrpc of the settings)\n"
+      "  --mrpc-window NS        sc-mrpc: max |t(up) - t(down)| of an MRPC pair [ns] (default: mrpc_pair_window of the settings)\n"
+      "  --sc-mrpc-window LO,HI  sc-mrpc: t(MRPC pair) - t(SC pair) in [LO, HI] ns (default: e88sw_mrpc of the settings)\n"
       "  --trigger-segments LIST segments of the TRIG plane (module 0, layer 0) for --kind trigger, e.g. 0,1 (default: every mapped segment)\n"
       "  --sc-modules LIST       SC modules to use, e.g. 0,1 (default: every SC plane with two sides)\n"
       "  --marks FILE            marks of the kept time frames (default: OUTPUT.marks.tsv)\n"
@@ -93,7 +93,7 @@ int main(int argc, char** argv) {
     };
     if (a == "--kind") {
       if (!e88filter::ParseKind(value(), options.kind)) {
-        std::cerr << E88_FILTER_NAME ": --kind must be sc, scmrpc, scmrpcslim, trigger or prescale\n";
+        std::cerr << E88_FILTER_NAME ": --kind must be sc, sc-mrpc, sc-mrpc-pairs, trigger or prescale\n";
         return 2;
       }
     }

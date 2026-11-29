@@ -50,7 +50,7 @@ build/online-filter/bin/e88-sc-filter --input run000123.dat --output run000123_s
   - `OUTPUT.summary.json`: parameters used (path and SHA-256 of each file), window, prescale, and the counts
     (received, kept, `sc_pass`, `prescaled`, `prescale_only`, `malformed_kept`, SC leading edges, bytes).
 
-## SC and MRPC coincidence filter (`e88-sc-filter --kind scmrpc`)
+## SC and MRPC coincidence filter (`e88-sc-filter --kind sc-mrpc`)
 
 A TF is kept when all of this holds:
 
@@ -66,7 +66,7 @@ front-end modules of the TF are read, with times relative to the TF's heartbeat 
 coincidence split between two TFs is not seen. The unbiased prescale is mixed in as for the other filters.
 
 ```bash
-build/online-filter/bin/e88-sc-filter --kind scmrpc --input run000123.dat --output run000123_scm.dat \
+build/online-filter/bin/e88-sc-filter --kind sc-mrpc --input run000123.dat --output run000123_sc-mrpc.dat \
     --prescale 100 --param <e88param>/2026nov/index.txt [--sc-mrpc-window -50,50]
 ```
 
@@ -74,12 +74,12 @@ build/online-filter/bin/e88-sc-filter --kind scmrpc --input run000123.dat --outp
   `--sc-mrpc-window` the settings need `e88sw_mrpc`, otherwise the filter does not start. A parameter set with no SC or no
   MRPC plane with two sides or mapped channels does not start it either.
 - The marks have the last columns `mrpc_pairs` and `sc_mrpc_coincidences`; `sc_counters` holds the number of SC pairs, the
-  reason is `scmrpc` (with `prescale` when the TF was also prescaled). The summary adds the windows, `sc_counters`,
+  reason is `sc-mrpc` (with `prescale` when the TF was also prescaled). The summary adds the windows, `sc_counters`,
   `mrpc_counters`, `sc_mrpc_pass`, `sc_pairs` and `mrpc_pairs`.
 
-## SC and MRPC coincidence filter without unpaired hits (`e88-sc-filter --kind scmrpcslim`)
+## SC and MRPC coincidence filter, paired hits only (`e88-sc-filter --kind sc-mrpc-pairs`)
 
-The same decision as `--kind scmrpc` (same options, marks and summary fields; output suffix `_scms`), and the time frames kept
+The same decision as `--kind sc-mrpc` (same options, marks and summary fields; output suffix `_sc-mrpc-pairs`), and the time frames kept
 because of the coincidence are written **rewritten**: the SC and MRPC hits that formed no two-ended pair are removed.
 
 - Pairs are made as in the decision, with `sc_pair_window` and `mrpc_pair_window`, in every SC and MRPC counter of the time frame,
@@ -91,7 +91,7 @@ because of the coincidence are written **rewritten**: the SC and MRPC hits that 
   recomputed). The board's byte counts in the second delimiter still describe the original frame.
 - The prescaled time frames (the unbiased sample), and time frames that cannot be parsed, are written whole.
   The pruned time frames are a biased sample and must not be mixed with them in a rate estimate.
-- The summary adds `slim_frames` and `slim_leading_kept`, `slim_leading_dropped`, `slim_trailing_kept` and `slim_trailing_dropped`
+- The summary adds `pruned_frames` and `pruned_leading_kept`, `pruned_leading_dropped`, `pruned_trailing_kept` and `pruned_trailing_dropped`
   (summed over the pruned time frames). The device sends a pruned time frame as one message.
 
 ## Trigger filter (`e88-sc-filter --kind trigger`)
@@ -118,7 +118,7 @@ build/online-filter/bin/e88-sc-filter --kind trigger --input run000123.dat --out
 
 ## In the DAQ chain (`e88-sc-filter-device`)
 
-The FairMQ device makes the same decision (`core/ScFilterRun`, `--kind sc` by default, `--kind scmrpc`, `--kind scmrpcslim`, `--kind trigger` or `--kind prescale`; `--mrpc-window`, `--sc-mrpc-window` and `--trigger-segments` as above) on time frames
+The FairMQ device makes the same decision (`core/ScFilterRun`, `--kind sc` by default, `--kind sc-mrpc`, `--kind sc-mrpc-pairs`, `--kind trigger` or `--kind prescale`; `--mrpc-window`, `--sc-mrpc-window` and `--trigger-segments` as above) on time frames
 received from a channel and sends the kept time frames unchanged to its output channel. It is built when FairMQ is found:
 
 ```bash
@@ -136,7 +136,7 @@ it otherwise, so the filter never holds up the run file; compare `received` in t
   `--e88-detector-def`, `--e88-channel-map`, `--e88-settings`), `--marks-dir` (required).
 - At every STOP it writes `<marks-dir>/runXXXXXX_sc.marks.tsv` (`_ps` for the plain prescale) and `runXXXXXX_sc.summary.json` (as the file version, plus `send_failed`).
   If the parameters cannot be read for the run, it logs the error, sends nothing and writes the error in the summary.
-- `--run-settings FILE` is read at every RUN (`core/RunSettings`): lines `kind sc|scmrpc|scmrpcslim|trigger|prescale|off` and `prescale N` replace the start
+- `--run-settings FILE` is read at every RUN (`core/RunSettings`): lines `kind sc|sc-mrpc|sc-mrpc-pairs|trigger|prescale|off` and `prescale N` replace the start
   options for that run, so the filter can be changed between runs without restarting the session. `off` keeps nothing in the run.
   A file that cannot be read is an error of that run (nothing is sent). The summary records the kind and N used (`"filter": "off"` for off).
   `--suffix S` keeps the names `runXXXXXX_S.*` for every run whatever the kind (the side-output FileSink is started with one suffix);

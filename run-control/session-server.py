@@ -19,7 +19,7 @@ For the controller page of the running session (nestdaq/webctl/daq-webctl.html, 
   GET  recording.json         whether the session writes run files, and the newest runNNNNNN.dat it wrote (name, size)
   GET  run-settings.json      settings of the side-output filter for the next RUN, and the latest settings set from the
                               page in any session ("latest", from run-settings.jsonl of the session directories)
-  POST run-settings           kind (sc, scmrpc, scmrpcslim, trigger, prescale, off) and prescale (N) for the next RUN
+  POST run-settings           kind (sc, sc-mrpc, sc-mrpc-pairs, trigger, prescale, off) and prescale (N) for the next RUN
   GET  run-comment.json       the run comment (run_info:run_comment in the session Redis), and the latest comment set
                               from the page in any session ("latest", from run-comments.jsonl)
   POST run-comment            set the run comment; the FileSink writes it into the header and trailer of the run file
