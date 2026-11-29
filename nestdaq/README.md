@@ -24,6 +24,23 @@ cmake --build "$NESTDDAQ_USER_IMPL_BUILD" --parallel && cmake --install "$NESTDD
 nestdaq/scripts/build-devices.sh                        # devices in nestdaq/devices (build/devices)
 ```
 
+## Copy a built prefix to another host
+
+A prefix built once can be copied to the local disk of another host with the same OS and compiler, instead of building it again there:
+
+```bash
+nestdaq/scripts/copy-prefix.sh <source-prefix> <new-prefix>     # <new-prefix> must not exist
+```
+
+The installed programs search for libraries in `$ORIGIN/../lib64` first and then in the absolute path of the source prefix, and the Boost
+libraries are in `lib/`, which `$ORIGIN/../lib64` does not cover. A plain `cp -a` would therefore keep loading Boost from the source prefix.
+The script adds a symlink in `lib64/` for every library of `lib/` that `lib64/` lacks, rewrites the source path in text files, checks every program
+of `bin/` and library of `lib64/` with `ldd` (the launchers put `<prefix>/lib64:<prefix>/lib` in `LD_LIBRARY_PATH`, which a few programs need), and writes
+`SHA256SUMS` and `COPY-MANIFEST.json` in the new prefix. Programs that need ROOT (`TriggerView`) are reported and are not used by the chains.
+Start the copy through the launchers with `--prefix <new-prefix>`; build the devices and the online filter against the copy
+(`NESTDDAQ_PREFIX=<new-prefix> nestdaq/scripts/build-devices.sh`, `cmake -DCMAKE_PREFIX_PATH=<new-prefix> -DE88_FILTER_BUILD_DEVICES=ON`) so that their
+search paths do not point to the source prefix either.
+
 ## Run scripts
 
 Normally these are started by `run-control/daqctl.py`, not by hand.
@@ -42,7 +59,7 @@ Normally these are started by `run-control/daqctl.py`, not by hand.
     the run file, with `runXXXXXX_sc.marks.tsv` and `runXXXXXX_sc.summary.json`. The run file is unchanged: the TimeFrameBuilder
     sends to the side output only when the filter can take the time frame. The summaries are copied into the chain report.
     `--prescale-filter N` runs the plain prescale (1 of N time frames, content not read, no parameters) the same way and writes
-    `runXXXXXX_ps.dat`. One side-output filter per session. Its kind (`sc`, `scmrpc`, `trigger`, `prescale`, `off`) and N can be changed between runs:
+    `runXXXXXX_ps.dat`. One side-output filter per session. Its kind (`sc`, `scmrpc`, `scmrpcslim`, `trigger`, `prescale`, `off`) and N can be changed between runs:
     the filter reads `run-settings.txt` in the output directory at every RUN (written at the start, replaced by the session page),
     the file names keep the suffix of the session, and the summary of each run records the kind and N used.
   - `--webctl ADDR:PORT` starts `daq-webctl` (the NestDAQ web controller) at that address and leaves the state transitions,
