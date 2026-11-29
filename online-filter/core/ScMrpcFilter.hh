@@ -38,6 +38,12 @@ struct ScMrpcResult {
   std::uint64_t leading = 0;  // SC and MRPC leading edges seen in the time frame
 };
 
+// What Prune() removed from one time frame.
+struct ScMrpcPruneResult {
+  std::uint64_t leadingKept = 0, leadingDropped = 0;    // SC and MRPC leading edges with and without a two-ended pair
+  std::uint64_t trailingKept = 0, trailingDropped = 0;  // their trailing edges
+};
+
 class ScMrpcFilter {
  public:
   // Returns false with `error` when the configuration or the parameters do not allow the filter (no SC or no MRPC plane
@@ -46,6 +52,15 @@ class ScMrpcFilter {
                  std::string& error);
 
   ScMrpcResult Judge(const nda::format::TimeFrameView& tf);
+
+  // Writes a copy of the time frame `tf` (parsed from `data`) into `out` without the SC and MRPC hits that formed no
+  // two-ended pair, with the pairs made as in Judge (windows of the configuration, whatever the SC-MRPC coincidence).
+  // A leading edge of a counter side that is in no pair is dropped, and with it the trailing edge of the same channel
+  // that follows it; a trailing edge with no leading edge before it in the time frame is dropped. Words of the other
+  // channels, the delimiters and the headers (with their lengths) are kept; the sizes written by the board in the
+  // second delimiter are not changed.
+  void Prune(const nda::format::TimeFrameView& tf, const std::uint8_t* data, std::vector<std::uint8_t>& out,
+             ScMrpcPruneResult& result);
 
   std::size_t ChannelsUsed() const { return fChannels.size(); }
   std::size_t ScCounters() const { return fScCounters; }
@@ -63,6 +78,12 @@ class ScMrpcFilter {
   std::size_t fScCounters = 0, fMrpcCounters = 0;
   std::vector<std::vector<double>> fTimes[2];         // per side, per counter: leading-edge times [ns]
   std::vector<int> fTouched;
+  struct Hit {
+    double time = 0;
+    std::size_t word = 0;  // index in the flat list of words of the time frame
+  };
+  std::vector<std::vector<Hit>> fHits[2];  // Prune: per side, per counter
+  std::vector<char> fKeep;                 // Prune: per word of the time frame
 };
 
 }  // namespace e88filter

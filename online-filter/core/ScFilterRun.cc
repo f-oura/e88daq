@@ -36,7 +36,7 @@ bool ScFilterRun::Begin(const ScFilterOptions& options, std::uint64_t run, const
   fTriggerConfig = TriggerConfig{};
   fScMrpcConfig = ScMrpcConfig{};
   if (options.kind == FilterKind::kSc && !BeginSc(options, run, error)) return false;
-  if (options.kind == FilterKind::kScMrpc && !BeginScMrpc(options, run, error)) return false;
+  if ((options.kind == FilterKind::kScMrpc || options.kind == FilterKind::kScMrpcSlim) && !BeginScMrpc(options, run, error)) return false;
   if (options.kind == FilterKind::kTrigger && !BeginTrigger(options, run, error)) return false;
   struct stat st;
   if (::stat(marksPath.c_str(), &st) == 0) {
@@ -101,6 +101,7 @@ bool ScFilterRun::Process(const std::uint8_t* data, std::size_t size) {
   const std::uint64_t index = fCounts.received++;
   fCounts.bytesIn += size;
   std::string reasons;
+  fUsePruned = false;
   ScPairResult r;
   TriggerResult t;
   ScMrpcResult m;
@@ -108,7 +109,7 @@ bool ScFilterRun::Process(const std::uint8_t* data, std::size_t size) {
   if (size >= sizeof(::TimeFrame::Header)) tfId = reinterpret_cast<const ::TimeFrame::Header*>(data)->timeFrameId;
   if (fOptions.kind == FilterKind::kPrescale) {
     // The content is not read: a plain prescale keeps whatever it selects.
-  } else if (fOptions.kind == FilterKind::kScMrpc) {
+  } else if (fOptions.kind == FilterKind::kScMrpc || fOptions.kind == FilterKind::kScMrpcSlim) {
     if (!nda::format::ParseTimeFrame(data, size, fView, fLastError)) {
       ++fCounts.malformed;
       reasons = "malformed";  // never drop what cannot be judged
@@ -121,6 +122,16 @@ bool ScFilterRun::Process(const std::uint8_t* data, std::size_t size) {
       if (m.pass) {
         ++fCounts.scMrpcPass;
         reasons = "scmrpc";
+        if (fOptions.kind == FilterKind::kScMrpcSlim) {
+          ScMrpcPruneResult pr;
+          fScMrpc.Prune(fView, data, fPruned, pr);
+          fUsePruned = true;
+          ++fCounts.slimFrames;
+          fCounts.pruned.leadingKept += pr.leadingKept;
+          fCounts.pruned.leadingDropped += pr.leadingDropped;
+          fCounts.pruned.trailingKept += pr.trailingKept;
+          fCounts.pruned.trailingDropped += pr.trailingDropped;
+        }
       }
     }
   } else if (fOptions.kind == FilterKind::kTrigger) {
@@ -156,7 +167,7 @@ bool ScFilterRun::Process(const std::uint8_t* data, std::size_t size) {
   fMarks << index << '\t' << tfId << '\t' << fCounts.kept << '\t' << reasons << '\t' << r.counters << '\t' << r.module
          << '\t' << r.segment << '\t' << t.edges << '\t' << m.mrpcPairs << '\t' << m.coincidences << '\n';
   ++fCounts.kept;
-  fCounts.bytesOut += size;
+  fCounts.bytesOut += fUsePruned ? fPruned.size() : size;
   return true;
 }
 
@@ -174,12 +185,16 @@ std::string ScFilterRun::End(const std::vector<std::pair<std::string, std::strin
     js << ",\n  \"window_ns\": " << fConfig.windowNs << ",\n  \"tdc_lsb_ns\": " << fConfig.tdcLsbNs
      << ",\n  \"b2tt_data_type\": " << fConfig.b2ttDataType << ",\n  \"sc_counters\": " << fFilter.Counters().size()
      << ",\n  \"sc_channels\": " << fFilter.ChannelsUsed();
-  if (fOptions.kind == FilterKind::kScMrpc)
+  if (fOptions.kind == FilterKind::kScMrpc || fOptions.kind == FilterKind::kScMrpcSlim)
     js << ",\n  \"sc_pair_window_ns\": " << fScMrpcConfig.scPairNs << ",\n  \"mrpc_pair_window_ns\": "
        << fScMrpcConfig.mrpcPairNs << ",\n  \"sc_mrpc_window_ns\": [" << fScMrpcConfig.coincidenceLoNs << ", "
        << fScMrpcConfig.coincidenceHiNs << "],\n  \"tdc_lsb_ns\": " << fScMrpcConfig.tdcLsbNs
        << ",\n  \"b2tt_data_type\": " << fScMrpcConfig.b2ttDataType << ",\n  \"sc_counters\": " << fScMrpc.ScCounters()
        << ",\n  \"mrpc_counters\": " << fScMrpc.MrpcCounters() << ",\n  \"sc_mrpc_channels\": " << fScMrpc.ChannelsUsed();
+  if (fOptions.kind == FilterKind::kScMrpcSlim)
+    js << ",\n  \"slim_frames\": " << c.slimFrames << ",\n  \"slim_leading_kept\": " << c.pruned.leadingKept
+       << ",\n  \"slim_leading_dropped\": " << c.pruned.leadingDropped << ",\n  \"slim_trailing_kept\": "
+       << c.pruned.trailingKept << ",\n  \"slim_trailing_dropped\": " << c.pruned.trailingDropped;
   if (fOptions.kind == FilterKind::kTrigger) {
     js << ",\n  \"trigger_channels\": " << fTrigger.ChannelsUsed() << ",\n  \"trigger_segments\": [";
     for (std::size_t i = 0; i < fTriggerConfig.segments.size(); ++i) js << (i ? ", " : "") << fTriggerConfig.segments[i];

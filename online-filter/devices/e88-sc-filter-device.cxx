@@ -68,7 +68,7 @@ class ScFilterDevice : public fair::mq::Device {
     if (fMarksDir.empty()) throw std::runtime_error("--marks-dir is required");
     fOptions = e88filter::ScFilterOptions{};
     if (!e88filter::ParseKind(fConfig->GetProperty<std::string>(OptionKey::Kind), fOptions.kind))
-      throw std::runtime_error("--kind must be sc, scmrpc, trigger or prescale");
+      throw std::runtime_error("--kind must be sc, scmrpc, scmrpcslim, trigger or prescale");
     fOptions.prescale = std::stoull(fConfig->GetProperty<std::string>(OptionKey::Prescale));
     fOptions.prescaleOffset = std::stoull(fConfig->GetProperty<std::string>(OptionKey::PrescaleOffset));
     if (fOptions.prescale == 0) throw std::runtime_error("--prescale N (N >= 1) is required: an unbiased prescale is always mixed in");
@@ -161,7 +161,17 @@ class ScFilterDevice : public fair::mq::Device {
       std::memcpy(out, part->GetData(), part->GetSize());
       out += part->GetSize();
     }
-    if (!fFilter.Process(reinterpret_cast<const std::uint8_t*>(fBuffer.data()), size)) return true;
+    const auto* frame = reinterpret_cast<const std::uint8_t*>(fBuffer.data());
+    if (!fFilter.Process(frame, size)) return true;
+    std::size_t outSize = size;
+    const std::uint8_t* kept = fFilter.Output(frame, outSize);
+    if (kept != frame) {  // scmrpcslim: send the rewritten time frame as one message
+      fair::mq::Parts rewritten;
+      auto msg = NewMessage(outSize);
+      std::memcpy(msg->GetData(), kept, outSize);
+      rewritten.AddPart(std::move(msg));
+      parts = std::move(rewritten);
+    }
     while (Send(parts, fOut, 0, 1000) < 0) {  // timeout in ms
       if (NewStatePending()) {
         ++fSendFailed;

@@ -77,6 +77,23 @@ build/online-filter/bin/e88-sc-filter --kind scmrpc --input run000123.dat --outp
   reason is `scmrpc` (with `prescale` when the TF was also prescaled). The summary adds the windows, `sc_counters`,
   `mrpc_counters`, `sc_mrpc_pass`, `sc_pairs` and `mrpc_pairs`.
 
+## SC and MRPC coincidence filter without unpaired hits (`e88-sc-filter --kind scmrpcslim`)
+
+The same decision as `--kind scmrpc` (same options, marks and summary fields; output suffix `_scms`), and the time frames kept
+because of the coincidence are written **rewritten**: the SC and MRPC hits that formed no two-ended pair are removed.
+
+- Pairs are made as in the decision, with `sc_pair_window` and `mrpc_pair_window`, in every SC and MRPC counter of the time frame,
+  whether or not the pair is part of the SC-MRPC coincidence. A leading edge of an SC or MRPC counter side that is in no pair is
+  removed, and so is the trailing edge of the same channel that follows it in the data; a trailing edge with no leading edge before
+  it in the time frame is removed too. (The HR-TDC words of the 2026Nov data carry the ToT in the leading word and have no
+  trailing words; the rule is there for data that do.)
+- Everything else is kept: the hits of the other detectors, the heartbeat delimiters and every header (their lengths are
+  recomputed). The board's byte counts in the second delimiter still describe the original frame.
+- The prescaled time frames (the unbiased sample), and time frames that cannot be parsed, are written whole.
+  The pruned time frames are a biased sample and must not be mixed with them in a rate estimate.
+- The summary adds `slim_frames` and `slim_leading_kept`, `slim_leading_dropped`, `slim_trailing_kept` and `slim_trailing_dropped`
+  (summed over the pruned time frames). The device sends a pruned time frame as one message.
+
 ## Trigger filter (`e88-sc-filter --kind trigger`)
 
 A TF is kept when the E88 trigger has a leading edge in it: any channel of the detector definition's plane `TRIG` of module 0
@@ -101,7 +118,7 @@ build/online-filter/bin/e88-sc-filter --kind trigger --input run000123.dat --out
 
 ## In the DAQ chain (`e88-sc-filter-device`)
 
-The FairMQ device makes the same decision (`core/ScFilterRun`, `--kind sc` by default, `--kind scmrpc`, `--kind trigger` or `--kind prescale`; `--mrpc-window`, `--sc-mrpc-window` and `--trigger-segments` as above) on time frames
+The FairMQ device makes the same decision (`core/ScFilterRun`, `--kind sc` by default, `--kind scmrpc`, `--kind scmrpcslim`, `--kind trigger` or `--kind prescale`; `--mrpc-window`, `--sc-mrpc-window` and `--trigger-segments` as above) on time frames
 received from a channel and sends the kept time frames unchanged to its output channel. It is built when FairMQ is found:
 
 ```bash
@@ -119,7 +136,7 @@ it otherwise, so the filter never holds up the run file; compare `received` in t
   `--e88-detector-def`, `--e88-channel-map`, `--e88-settings`), `--marks-dir` (required).
 - At every STOP it writes `<marks-dir>/runXXXXXX_sc.marks.tsv` (`_ps` for the plain prescale) and `runXXXXXX_sc.summary.json` (as the file version, plus `send_failed`).
   If the parameters cannot be read for the run, it logs the error, sends nothing and writes the error in the summary.
-- `--run-settings FILE` is read at every RUN (`core/RunSettings`): lines `kind sc|scmrpc|trigger|prescale|off` and `prescale N` replace the start
+- `--run-settings FILE` is read at every RUN (`core/RunSettings`): lines `kind sc|scmrpc|scmrpcslim|trigger|prescale|off` and `prescale N` replace the start
   options for that run, so the filter can be changed between runs without restarting the session. `off` keeps nothing in the run.
   A file that cannot be read is an error of that run (nothing is sent). The summary records the kind and N used (`"filter": "off"` for off).
   `--suffix S` keeps the names `runXXXXXX_S.*` for every run whatever the kind (the side-output FileSink is started with one suffix);

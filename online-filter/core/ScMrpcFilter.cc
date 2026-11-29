@@ -41,6 +41,32 @@ void MakePairs(std::vector<double>& a, std::vector<double>& b, double window, st
   }
 }
 
+// The same pairing for hits that carry the index of their word: marks both words of every pair in `keep`.
+template <class Hit>
+void KeepPairs(std::vector<Hit>& a, std::vector<Hit>& b, double window, std::vector<char>& keep) {
+  const auto byTime = [](const Hit& x, const Hit& y) { return x.time < y.time; };
+  std::sort(a.begin(), a.end(), byTime);
+  std::sort(b.begin(), b.end(), byTime);
+  std::vector<char> used(b.size(), 0);
+  for (const Hit& ha : a) {
+    auto it = std::lower_bound(b.begin(), b.end(), ha.time - window, [](const Hit& h, double t) { return h.time < t; });
+    int best = -1;
+    double bestDt = 0;
+    for (; it != b.end() && it->time <= ha.time + window; ++it) {
+      const int j = static_cast<int>(it - b.begin());
+      const double dt = ha.time - it->time;
+      if (!used[j] && (best < 0 || std::fabs(dt) < std::fabs(bestDt))) {
+        best = j;
+        bestDt = dt;
+      }
+    }
+    if (best < 0) continue;
+    used[best] = 1;
+    keep[ha.word] = 1;
+    keep[b[best].word] = 1;
+  }
+}
+
 }  // namespace
 
 bool ScMrpcFilter::Configure(const nda::e88::DetectorDef& def, const nda::e88::ChannelMap& map,
@@ -160,6 +186,124 @@ ScMrpcResult ScMrpcFilter::Judge(const nda::format::TimeFrameView& tf) {
   }
   result.pass = result.coincidences > 0;
   return result;
+}
+
+void ScMrpcFilter::Prune(const nda::format::TimeFrameView& tf, const std::uint8_t* data, std::vector<std::uint8_t>& out,
+                         ScMrpcPruneResult& result) {
+  result = ScMrpcPruneResult{};
+  for (auto& side : fHits) {
+    side.resize(fCounterGroup.size());
+    for (auto& v : side) v.clear();
+  }
+  std::size_t total = 0;
+  for (const auto& stf : tf.subFrames)
+    for (const auto& hbf : stf.frames) total += hbf.nWords;
+  fKeep.assign(total, 1);
+  const std::uint32_t tfFrame = tf.header->timeFrameId & nda::format::kFrameNumberMask;
+  // 1. SC and MRPC leading edges: dropped unless they are in a pair.
+  std::size_t base = 0;
+  for (const auto& stf : tf.subFrames) {
+    const auto kind = nda::format::KindOfFemType(stf.header->femType);
+    const std::uint32_t fem = stf.header->femId;
+    for (const auto& hbf : stf.frames) {
+      std::size_t i = 0;
+      if (kind == nda::format::TdcKind::kHighResolution) {
+        bool haveFrame = false;
+        std::uint32_t frame = 0;
+        for (std::size_t k = hbf.nWords; k-- > 0;) {
+          if (nda::format::HeadOf(hbf.words[k]) == nda::format::kHeartbeat1) {
+            frame = nda::format::DecodeHeartbeat1(hbf.words[k]).frameNumber;
+            haveFrame = true;
+            break;
+          }
+        }
+        if (haveFrame) {
+          const double frameStart = static_cast<double>(SignedFrameDiff(frame, tfFrame)) * kFrameNs;
+          fWords.ForEach(hbf, [&](std::uint64_t w, nda::format::WordRole role, std::size_t) {
+            const std::size_t at = base + i++;
+            if (role != nda::format::WordRole::kWord || nda::format::HeadOf(w) != nda::format::kLeading) return;
+            const auto hit = nda::format::DecodeTdc(w, kind);
+            const auto it = fChannels.find(nda::e88::ChannelMap::Address(fem, static_cast<int>(hit.channel)));
+            if (it == fChannels.end()) return;
+            fKeep[at] = 0;
+            fHits[it->second.side][it->second.counter].push_back(Hit{frameStart + hit.tdc * fConfig.tdcLsbNs, at});
+          });
+        }
+      }
+      base += hbf.nWords;
+    }
+  }
+  for (std::size_t c = 0; c < fCounterGroup.size(); ++c) {
+    auto& a = fHits[0][c];
+    auto& b = fHits[1][c];
+    if (a.empty() || b.empty()) continue;
+    KeepPairs(a, b, fCounterGroup[c] == 0 ? fConfig.scPairNs : fConfig.mrpcPairNs, fKeep);
+  }
+  // 2. Trailing edges of the SC and MRPC channels follow their leading edge. State per channel: the last leading edge of
+  // the channel was kept and its trailing edge has not come yet.
+  base = 0;
+  for (const auto& stf : tf.subFrames) {
+    const auto kind = nda::format::KindOfFemType(stf.header->femType);
+    const std::uint32_t fem = stf.header->femId;
+    std::unordered_map<std::uint64_t, char> open;
+    for (const auto& hbf : stf.frames) {
+      std::size_t i = 0;
+      if (kind == nda::format::TdcKind::kHighResolution) {
+        fWords.ForEach(hbf, [&](std::uint64_t w, nda::format::WordRole role, std::size_t) {
+          const std::size_t at = base + i++;
+          const auto head = nda::format::HeadOf(w);
+          if (role != nda::format::WordRole::kWord || (head != nda::format::kLeading && head != nda::format::kTrailing)) return;
+          const auto hit = nda::format::DecodeTdc(w, kind);
+          const auto addr = nda::e88::ChannelMap::Address(fem, static_cast<int>(hit.channel));
+          if (fChannels.find(addr) == fChannels.end()) return;
+          if (head == nda::format::kLeading) {
+            open[addr] = fKeep[at];
+            ++(fKeep[at] ? result.leadingKept : result.leadingDropped);
+          } else {
+            char& o = open[addr];
+            fKeep[at] = o;
+            o = 0;
+            ++(fKeep[at] ? result.trailingKept : result.trailingDropped);
+          }
+        });
+      }
+      base += hbf.nWords;
+    }
+  }
+  // 3. Copy with the kept words; every header length counts the header itself.
+  out.clear();
+  out.reserve(tf.header->length);
+  const auto put = [&](const void* p, std::size_t n) {
+    const auto* b = static_cast<const std::uint8_t*>(p);
+    out.insert(out.end(), b, b + n);
+  };
+  put(data, tf.header->hLength);
+  base = 0;
+  // The view was parsed from `data`, so the layout is known to be consistent; walk it again for the headers.
+  std::size_t pos = tf.header->hLength;
+  while (pos < tf.header->length) {
+    const auto* stf = reinterpret_cast<const ::SubTimeFrame::Header*>(data + pos);
+    const std::size_t stfStart = out.size();
+    put(stf, stf->hLength);
+    std::size_t hpos = pos + stf->hLength;
+    const std::size_t stfEnd = pos + stf->length;
+    while (hpos < stfEnd) {
+      const auto* hbf = reinterpret_cast<const ::HeartbeatFrame::Header*>(data + hpos);
+      const std::size_t hbfStart = out.size();
+      put(hbf, hbf->hLength);
+      const std::size_t n = (hbf->length - hbf->hLength) / 8;
+      const auto* words = reinterpret_cast<const std::uint64_t*>(data + hpos + hbf->hLength);
+      for (std::size_t k = 0; k < n; ++k)
+        if (fKeep[base + k]) put(&words[k], 8);
+      reinterpret_cast<::HeartbeatFrame::Header*>(out.data() + hbfStart)->length =
+          static_cast<std::uint32_t>(out.size() - hbfStart);
+      base += n;
+      hpos += hbf->length;
+    }
+    reinterpret_cast<::SubTimeFrame::Header*>(out.data() + stfStart)->length = static_cast<std::uint32_t>(out.size() - stfStart);
+    pos = stfEnd;
+  }
+  reinterpret_cast<::TimeFrame::Header*>(out.data())->length = static_cast<std::uint32_t>(out.size());
 }
 
 }  // namespace e88filter

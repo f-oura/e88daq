@@ -34,7 +34,9 @@ namespace {
 void Usage() {
   std::cerr <<
       "usage: " E88_FILTER_NAME " --input RUN.dat --output OUT.dat --prescale N [options]\n"
-      "  --kind sc|scmrpc|trigger|prescale\n"
+      "  --kind sc|scmrpc|scmrpcslim|trigger|prescale\n"
+      "                          scmrpcslim: as scmrpc, and in the time frames kept for the coincidence the SC and MRPC hits that\n"
+      "                          formed no up/down pair are removed (prescaled time frames are kept whole)\n"
       "                          scmrpc: an SC pair and an MRPC pair (up and down of a counter) whose mean times are within the\n"
       "                          SC-MRPC window (SC-OR and MRPC-OR), and prescale\n"
       "                          sc: SC up/down coincidence and prescale; trigger: a leading edge of the E88 trigger\n"
@@ -91,7 +93,7 @@ int main(int argc, char** argv) {
     };
     if (a == "--kind") {
       if (!e88filter::ParseKind(value(), options.kind)) {
-        std::cerr << E88_FILTER_NAME ": --kind must be sc, scmrpc, trigger or prescale\n";
+        std::cerr << E88_FILTER_NAME ": --kind must be sc, scmrpc, scmrpcslim, trigger or prescale\n";
         return 2;
       }
     }
@@ -190,8 +192,12 @@ int main(int argc, char** argv) {
       std::cerr << E88_FILTER_NAME ": " << error << "\n";
       return 1;
     }
-    if (filter.Process(reinterpret_cast<const std::uint8_t*>(buffer.data()), size))
-      out.write(reinterpret_cast<const char*>(buffer.data()), static_cast<std::streamsize>(size));
+    const auto* frame = reinterpret_cast<const std::uint8_t*>(buffer.data());
+    if (filter.Process(frame, size)) {
+      std::size_t outSize = size;
+      const std::uint8_t* kept = filter.Output(frame, outSize);
+      out.write(reinterpret_cast<const char*>(kept), static_cast<std::streamsize>(outSize));
+    }
   }
   if (complete && info.hasFileSinkTrailer) {
     std::vector<char> trailer;
