@@ -196,6 +196,11 @@ def main(argv=None):
             if args.prescale_filter < 1:
                 raise ValueError('--prescale-filter needs N >= 1')
             result['side_filter'] = {'kind': 'prescale', 'prescale': args.prescale_filter}
+        if args.action == 'run' and args.builder == 'timeframe' and not args.no_file and 'side_filter' not in result:
+            # A run without a filter keeps every time frame; a prescaled side file (--prescale-filter N) is the small copy to analyse first.
+            warning = 'no side-output filter: only the full run file is written (add --prescale-filter N, or --sc-filter-prescale N)'
+            result.setdefault('warnings', []).append(warning)
+            print('#W: ' + warning, file=sys.stderr)
         for name, board in boards.items():
             result['boards'][name] = inspect(board, args.reader, events)
         root = next(b for b in boards.values() if b['role'] == 'root')

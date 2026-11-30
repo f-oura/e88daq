@@ -172,6 +172,14 @@ class WebctlTests(unittest.TestCase):
             self.assertEqual(rc,0)
             cmd=capture.call_args.args[4]
             self.assertEqual(cmd[cmd.index('--prescale-filter')+1],'100');self.assertNotIn('--sc-filter-prescale',cmd)
+    def test_run_without_side_filter_warns_but_runs(self):
+        for extra, warns in (([], True), (['--prescale-filter', '100'], False), (['--no-file'], False)):
+            with self.subTest(extra=extra), tempfile.TemporaryDirectory() as d, patch.object(m,'inspect',return_value={'linked':True,'ready':True}), patch.object(m,'read',return_value=0), patch.object(m,'capture_with_receiver_output'), patch('sys.stderr') as err:
+                rc=m.main(SETUP+['run','--reader','/r','--writer','/w','--set-hbfstate','/h','--run-number','42','--data-dir',d,'--out',d+'/run']+extra)
+                self.assertEqual(rc,0)
+                report=json.loads(pathlib.Path(d,'run','report.json').read_text())
+                self.assertEqual(bool(report.get('warnings')), warns)
+                self.assertEqual(any('no side-output filter' in str(c) for c in err.write.call_args_list), warns)
     def test_one_side_filter_per_session(self):
         with tempfile.TemporaryDirectory() as d, patch.object(m,'inspect') as inspect, patch.object(m,'capture_with_receiver_output') as capture:
             rc=m.main(SETUP+['run','--reader','/r','--writer','/w','--set-hbfstate','/h','--run-number','42','--data-dir',d,'--out',d+'/run','--prescale-filter','100','--sc-filter-prescale','100','--e88-param','/p'])

@@ -37,6 +37,8 @@ version for the run list; needs `HUL_TRIGGER_IP`, see `../config/hul-trigger.env
 - `run --sc-filter-prescale N --e88-param <e88param>/<series>/index.txt` (timeframe run) also writes `runXXXXXX_sc.dat`, the time frames
   kept by the SC coincidence filter on the TimeFrameBuilder side output (`../online-filter`), with an unbiased prescale of 1 in N.
   `run --prescale-filter N` writes `runXXXXXX_ps.dat` with the plain prescale (1 of N time frames) instead.
+  A timeframe run with no side-output filter (and without `--no-file`) still starts, but prints a warning and records it under `warnings` in the report:
+  take data with at least `--prescale-filter N`.
   Build the filter first (`../online-filter/README.md`).
 - `run --analyzer-http 127.0.0.1:<port>` (timeframe run) also runs the online analyzer (`../online-analyzer`) and serves its
   histograms there (ROOT THttpServer / JSROOT). It follows the run file being written (`nda-replay --follow`), so it never
