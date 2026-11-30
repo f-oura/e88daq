@@ -1,5 +1,5 @@
 # Host-specific configuration
-/config/local/
+/config/local
 *.env
 !*.env.example
 *.pem
