@@ -595,7 +595,7 @@
                 .then(j => { recording = j; UpdateRecording(); });
         }
 
-        const FILTER_NAMES = {sc: 'SC coincidence + prescale', sc-mrpc: 'SC x MRPC coincidence + prescale', sc-mrpc-pairs: 'SC x MRPC coincidence, unpaired hits removed + prescale', trigger: 'E88 trigger + prescale', prescale: 'prescale only', off: 'off'};
+        const FILTER_NAMES = {'sc': 'SC coincidence + prescale', 'sc-mrpc': 'SC x MRPC coincidence + prescale', 'sc-mrpc-pairs': 'SC x MRPC coincidence, unpaired hits removed + prescale', 'trigger': 'E88 trigger + prescale', 'prescale': 'prescale only', 'off': 'off'};
         let latestFilter = null, latestComment = null;
 
         function FilterText(kind, prescale) { return (FILTER_NAMES[kind] || kind) + (kind === 'off' ? '' : ', 1 of ' + prescale); }
