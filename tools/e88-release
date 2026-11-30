@@ -5,6 +5,7 @@
 #   e88-release deploy <tag>       clone and build <tag>, check it, make it read-only, switch `current`, restart the session page
 #   e88-release rollback           switch back to the release that was current before the last deploy
 #   e88-release restart-session    restart the session page (it reads its code once, at start)
+#   e88-release use-config <file>  replace config/session.env by <file> from the shared directory (session*.env only; the old one is kept as a backup), then restart the session page
 #   e88-release sync               copy the records kept on this host (state/, config/) to a shared directory, one way, nothing is deleted
 #   e88-release stop-session       end the running DAQ session with SIGTERM (the launcher switches the HBF off and stops its children); never SIGKILL
 #
@@ -156,6 +157,26 @@ cmd_sync() {
     return 0
 }
 
+CONFIG_SRC=${E88_CONFIG_SRC:-/e88/u/e88daq/work/dev/e88daq-dev/local/evb02}
+cmd_use_config() {
+    # The session page reads session.env at its start. Only files named session*.env from the shared directory are accepted, so that this
+    # cannot be used to put anything else in config/. The previous file is kept next to it.
+    local name=${1:-} src dst=$O/config/session.env
+    [[ $name =~ ^session[A-Za-z0-9._-]*\.env$ ]] || die "usage: e88-release use-config session<name>.env (a file of $CONFIG_SRC)"
+    src=$CONFIG_SRC/$name
+    [[ -f $src ]] || die "$src not found"
+    bash -n "$src" || die "$src has a syntax error"
+    if daq_busy; then die "the DAQ is running; nothing was changed"; fi
+    if [[ -f $dst ]] && cmp -s "$src" "$dst"; then say "config/session.env is already $name"; else
+        [[ -f $dst ]] && cp -p "$dst" "$dst.bak-$(date +%Y%m%d-%H%M%S)"
+        install -m 0644 "$src" "$dst"
+        say "config/session.env <- $name (sha256 $(sha256sum "$dst" | cut -c1-16))"
+    fi
+    restart_service || die "the session page did not come back"
+    cmd_sync
+    say "#D: done; log $LOG"
+}
+
 cmd_stop_session() {
     # The session is the child `daqctl.py run` of the session page. SIGTERM is its normal way to end: it switches the root HBF
     # off, stops the devices and the Redis it started, and writes its report. Nothing here sends SIGKILL.
@@ -182,10 +203,11 @@ cmd_restart_session() {
 
 case ${1:-} in
     sync) cmd_sync ;;
+    use-config) shift; cmd_use_config "$@" ;;
     stop-session) cmd_stop_session ;;
     restart-session) cmd_restart_session ;;
     status) cmd_status ;;
     deploy) shift; cmd_deploy "$@" ;;
     rollback) cmd_rollback ;;
-    *) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+    *) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

@@ -156,6 +156,9 @@ def main():
     p.add_argument('--webctl',metavar='ADDR:PORT',help='hand control to daq-webctl listening here (for example 127.0.0.1:8080); --seconds is ignored')
     p.add_argument('--sc-filter-prescale',type=int,metavar='N',help='run the SC coincidence filter on the dqm output; N: unbiased prescale (keep 1 of N time frames regardless of content, N >= 1)')
     p.add_argument('--e88-param',type=Path,help='E88 parameter index for the SC filter (required with --sc-filter-prescale)')
+    p.add_argument('--filter-kind',choices=['sc','sc-mrpc','sc-mrpc-pairs','trigger'],default='sc',help='kind of the filter given by --sc-filter-prescale at the start (the session page can change it between runs); the output files are named after it unless it is sc')
+    p.add_argument('--filter-workers',type=int,default=1,metavar='N',help='run N filter devices side by side on the dqm output, each with its own output files (_w1 ... _wN) and its own unbiased prescale; one filter handles about 0.3 GB/s of the sc-mrpc kinds')
+    p.add_argument('--filter-without-file',action='store_true',help='with --no-file keep the side-output filter (its files are then the only output of the run); the dqm output is not available to a monitor then')
     p.add_argument('--prescale-filter',type=int,metavar='N',help='run the plain prescale filter on the dqm output: keep 1 of N time frames (N >= 1), run<NNNNNN>_ps.dat')
     p.add_argument('--sc-filter-exe',type=Path,default=ROOT/'build/online-filter/bin/e88-sc-filter-device',help='filter device executable (both kinds)')
     p.add_argument('--analyzer-http',metavar='ADDR:PORT',help='run the online analyzer on the run file and serve its histograms here (for example 127.0.0.1:18090); uses --e88-param when given')
@@ -190,18 +193,29 @@ def main():
     if a.sc_filter_prescale is not None and a.prescale_filter is not None:p.error('one side-output filter per session: --sc-filter-prescale or --prescale-filter')
     sc_filter=a.sc_filter_prescale is not None or a.prescale_filter is not None
     skipped_filter=None
-    if a.no_file and sc_filter:
+    if a.filter_workers<1 or a.filter_workers>16:p.error('--filter-workers: 1 to 16')
+    if a.filter_without_file and not a.no_file:
+        print('#W: --filter-without-file is used only with --no-file; ignored for this run',file=sys.stderr,flush=True);a.filter_without_file=False
+    if a.no_file and sc_filter and not a.filter_without_file:
         # The filters write files of their own and use the dqm output that the analyzer takes in this mode.
         skipped_filter='--sc-filter-prescale' if a.sc_filter_prescale is not None else '--prescale-filter'
         sc_filter=False
+    if a.filter_without_file and a.no_file:
+        if not sc_filter:p.error('--filter-without-file needs --sc-filter-prescale or --prescale-filter')
+        if a.analyzer_http:p.error('--filter-without-file and --analyzer-http are exclusive: the filter takes the dqm output')
+        if a.dqm_bind:
+            print('#W: --dqm-bind is ignored with --filter-without-file: the filter takes the dqm output',file=sys.stderr,flush=True);a.dqm_bind=None
     if sc_filter:
-        kind,suffix,factor=('sc','sc',a.sc_filter_prescale) if a.sc_filter_prescale is not None else ('prescale','ps',a.prescale_filter)
+        kind,suffix,factor=(a.filter_kind,a.filter_kind,a.sc_filter_prescale) if a.sc_filter_prescale is not None else ('prescale','ps',a.prescale_filter)
+        suffixes=[suffix] if a.filter_workers==1 else [f'{suffix}-w{i+1}' for i in range(a.filter_workers)]
+        fnames=[('ScFilter','FilterSink')] if a.filter_workers==1 else [(f'ScFilter{i+1}',f'FilterSink{i+1}') for i in range(a.filter_workers)]
         if factor<1:p.error('the prescale factor must be at least 1')
-        if kind=='sc' and (not a.e88_param or not a.e88_param.is_file()):p.error('--sc-filter-prescale needs --e88-param <index>')
+        if kind!='prescale' and (not a.e88_param or not a.e88_param.is_file()):p.error('--sc-filter-prescale needs --e88-param <index>')
         if not a.sc_filter_exe.is_file():p.error(f'filter device not built: {a.sc_filter_exe}')
-        stem=data_file.parent/f'run{a.run_number:06d}_{suffix}'
-        for x in [stem.with_suffix('.dat'),Path(f'{stem}.marks.tsv'),Path(f'{stem}.summary.json')]:
-            if x.exists():p.error(f'refusing existing filter output: {x}')
+        for sfx in suffixes:
+            stem=data_file.parent/f'run{a.run_number:06d}_{sfx}'
+            for x in [stem.with_suffix('.dat'),Path(f'{stem}.marks.tsv'),Path(f'{stem}.summary.json')]:
+                if x.exists():p.error(f'refusing existing filter output: {x}')
     if a.dqm_bind:
         if not a.no_file:
             print('#W: --dqm-bind is used only with --no-file; ignored for this run',file=sys.stderr,flush=True);a.dqm_bind=None
@@ -225,7 +239,7 @@ def main():
              'manifest':str(a.manifest.resolve()),'e88_param':str(a.e88_param.resolve()) if a.e88_param else None,
              'preflight':str(a.preflight.resolve()) if a.preflight else None,'hul_state':str(a.hul_state.resolve()) if a.hul_state else None,
              'no_file':a.no_file,'max_hbf':1,'tool':'run-timeframe-chain.py','release':release,
-             'side_filter':{'kind':kind,'suffix':suffix,'prescale':factor,'run_settings':str(a.output/'run-settings.txt')} if sc_filter else None,
+             'side_filter':{'kind':kind,'suffix':suffix,'workers':a.filter_workers,'prescale':factor,'run_settings':str(a.output/'run-settings.txt')} if sc_filter else None,
              'sources':{svc:{'key':role,'endpoint':setup['data_sources'][role]['endpoint'],'tdc_type':setup['data_sources'][role].get('tdc_type_label',runrecord.UNBOUND)} for svc,role in roles.items()},
              'software':{'nestdaq_prefix':str(a.prefix),'prefix_copy_manifest_sha256':manifest_sha,'binaries_sha256':binaries,'e88daq_commit':release.get('commit'),'e88daq_tag':release.get('tag')}}
     runrecord.write_context(a.output,context)
@@ -291,7 +305,7 @@ def main():
     redisconf=a.output/'redis.conf'
     redisconf.write_text(f'bind 127.0.0.1\nport {port}\nprotected-mode yes\nsave ""\nappendonly no\ndir {a.output}\n')
     tag=str(os.getpid());inputs=[svc.replace('STF','Input') for svc in roles]
-    devices=[*([] if a.no_file else ['FileSink']),*(['FilterSink','ScFilter'] if sc_filter else []),*(['OnlineMonitor'] if monitor else []),'TimeFrameBuilder',*roles]
+    devices=[*([] if a.no_file else ['FileSink']),*([n for pair in fnames for n in reversed(pair)] if sc_filter else []),*(['OnlineMonitor'] if monitor else []),'TimeFrameBuilder',*roles]
     optional={'OnlineMonitor'}  # may fail without stopping the DAQ
     if not a.replay:devices+=inputs
     try:
@@ -322,8 +336,10 @@ def main():
                                     'note':'a monitor on another host connects to this address; the TimeFrameBuilder skips the output when its receiver is full'}
         if sc_filter:
             # Side output: TimeFrameBuilder dqm -> ScFilter -> FilterSink (run<NNNNNN>_sc.dat or _ps.dat).
-            endpoints+=[('TimeFrameBuilder','dqm','push','bind'),('ScFilter','in','pull','connect'),('ScFilter','out','push','bind'),('FilterSink','in','pull','connect')]
-            links+=[('TimeFrameBuilder','dqm','ScFilter','in'),('ScFilter','out','FilterSink','in')]
+            endpoints.append(('TimeFrameBuilder','dqm','push','bind'))
+            for fname,sname in fnames:
+                endpoints+=[(fname,'in','pull','connect'),(fname,'out','push','bind'),(sname,'in','pull','connect')]
+                links+=[('TimeFrameBuilder','dqm',fname,'in'),(fname,'out',sname,'in')]
         for service in roles:
             endpoints.append((service,'out','push','connect'));links.append((service,'out','TimeFrameBuilder','in'))
             if not a.replay:
@@ -337,15 +353,16 @@ def main():
         def command(service,exe,args):return [exe,*common,'--service-name',service,'--id',f'{service}-{tag}',*args]
         if not a.no_file:launch('FileSink',command('FileSink',a.prefix/'bin/FileSink',['--in-chan-name','in','--prefix',data_file.parent,'--run-number-format','run{:06d}','--run_number',str(a.run_number),'--ext','.dat','--openmode','create','--discard','false','--multipart','false']))
         if sc_filter:
-            launch('FilterSink',command('FilterSink',a.prefix/'bin/FileSink',['--in-chan-name','in','--prefix',data_file.parent,'--run-number-format','run{:06d}_'+suffix,'--run_number',str(a.run_number),'--ext','.dat','--openmode','create','--discard','false','--multipart','false']))
             settings_file=a.output/'run-settings.txt'
             run_settings.write(settings_file,kind,factor)
-            args=['--in-chan-name','in','--out-chan-name','out','--run_number',str(a.run_number),'--marks-dir',data_file.parent,'--kind',kind,'--prescale',str(factor),
-                  '--run-settings',settings_file,'--suffix',suffix]
-            # The parameters are given to the plain prescale too when known, so that a run can switch to the SC filter.
-            if a.e88_param:args+=['--e88-param',a.e88_param.resolve()]
-            launch('ScFilter',command('ScFilter',a.sc_filter_exe.resolve(),args))
-            report['side_filter']={'kind':kind,'prescale':factor,'e88_param':str(a.e88_param.resolve()) if a.e88_param else None,'executable':str(a.sc_filter_exe.resolve()),'run_settings':str(settings_file)}
+            for (fname,sname),sfx in zip(fnames,suffixes):
+                launch(sname,command(sname,a.prefix/'bin/FileSink',['--in-chan-name','in','--prefix',data_file.parent,'--run-number-format','run{:06d}_'+sfx,'--run_number',str(a.run_number),'--ext','.dat','--openmode','create','--discard','false','--multipart','false']))
+                args=['--in-chan-name','in','--out-chan-name','out','--run_number',str(a.run_number),'--marks-dir',data_file.parent,'--kind',kind,'--prescale',str(factor),
+                      '--run-settings',settings_file,'--suffix',sfx]
+                # The parameters are given to the plain prescale too when known, so that a run can switch to the SC filter.
+                if a.e88_param:args+=['--e88-param',a.e88_param.resolve()]
+                launch(fname,command(fname,a.sc_filter_exe.resolve(),args))
+            report['side_filter']={'kind':kind,'prescale':factor,'workers':a.filter_workers,'suffixes':suffixes,'e88_param':str(a.e88_param.resolve()) if a.e88_param else None,'executable':str(a.sc_filter_exe.resolve()),'run_settings':str(settings_file)}
         if monitor:
             margs=['--in-chan-name','in','--http',f'http:{a.analyzer_http}','--monitor-run-number',str(a.run_number),'--expect-fem',','.join(str(setup['data_sources'][role]['endpoint']) for role in roles.values())]
             if a.e88_param:margs+=['--e88-param',a.e88_param.resolve()]
@@ -385,7 +402,7 @@ def main():
         for cmd,target in [('INIT DEVICE','INITIALIZED'),('BIND','BOUND'),('CONNECT','DEVICE READY'),('INIT TASK','READY')]:drive(cmd,target)
         tftext=(a.output/'TimeFrameBuilder.log').read_text(errors='replace')
         if not re.search(rf'number of source = {len(roles)}\b',tftext):raise RuntimeError(f'TimeFrameBuilder did not bind exactly {len(roles)} input peers')
-        drive('RUN','RUNNING',keys=[*([] if a.no_file else ['FileSink']),'TimeFrameBuilder',*(['FilterSink','ScFilter'] if sc_filter else [])] if a.replay else devices)
+        drive('RUN','RUNNING',keys=[*([] if a.no_file else ['FileSink']),'TimeFrameBuilder',*([n for pair in fnames for n in pair] if sc_filter else [])] if a.replay else devices)
         if not a.replay:
             wait_sampler_tcp(procs, a.output, inputs)
         print(f'RUNNING: {len(roles)} STF peers -> TimeFrameBuilder -> '+('(no file)' if a.no_file else 'FileSink'),flush=True)
@@ -447,7 +464,7 @@ def main():
         if sc_filter:
             # Summaries written by the filter at every STOP of this session (one per run number).
             summaries={}
-            for f in sorted(data_file.parent.glob(f'run*_{suffix}.summary.json')):
+            for f in sorted(g for sfx in suffixes for g in data_file.parent.glob(f'run*_{sfx}.summary.json')):
                 if f.stat().st_mtime>=started:
                     try:summaries[f.name]=json.loads(f.read_text())
                     except ValueError as exc:summaries[f.name]={'unreadable':str(exc)}
