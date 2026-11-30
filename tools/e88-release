@@ -31,7 +31,7 @@ daq_busy() {
     local procs session
     procs=$(pgrep -af 'daqctl|run-timeframe-chain|TimeFrameBuilder|STFBuilder|FileSink|daq-webctl' | grep -v -e pgrep -e e88-release || true)
     session=$(curl -s --max-time 3 "$SESSION_URL/status.json" 2>/dev/null || true)
-    if [[ -n $procs ]]; then say "DAQ processes:"; say "$procs"; return 0; fi
+    if [[ -n $procs ]]; then say "DAQ processes: $(echo "$procs" | wc -l); first: $(echo "$procs" | head -1 | cut -c1-100)"; return 0; fi
     if [[ $session == *'"running": true'* ]]; then say "session page says a session is running"; return 0; fi
     return 1
 }
