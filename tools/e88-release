@@ -141,7 +141,8 @@ cmd_stop_session() {
     # The session is the child `daqctl.py run` of the session page. SIGTERM is its normal way to end: it switches the root HBF
     # off, stops the devices and the Redis it started, and writes its report. Nothing here sends SIGKILL.
     local pids i
-    pids=$(pgrep -f '^python3 run-control/daqctl.py run ' | tr '\n' ' ' || true)
+    # The chain (run-timeframe-chain.py) does the clean-up on SIGTERM; the launcher daqctl.py is its parent. Both are signalled, the chain first.
+    pids=$(pgrep -f '^[^ ]*python3 [^ ]*run-timeframe-chain.py ' | tr '\n' ' ' || true)$(pgrep -f '^python3 run-control/daqctl.py run ' | tr '\n' ' ' || true)
     [[ -n ${pids// /} ]] || { say "no DAQ session process; nothing to stop"; return 0; }
     say "SIGTERM to the session launcher: $pids"
     kill -TERM $pids || die "cannot signal $pids"
