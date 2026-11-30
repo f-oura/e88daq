@@ -4,13 +4,14 @@
 #   e88-release status             what is running and which release is current (read only)
 #   e88-release deploy <tag>       clone and build <tag>, check it, make it read-only, switch `current`, restart the session page
 #   e88-release rollback           switch back to the release that was current before the last deploy
+#   e88-release restart-session    restart the session page (it reads its code once, at start)
 #
 # Layout under $E88_ROOT (default /opt/e88daq): releases/<tag>, current -> releases/<tag>, config/ (local files, linked
 # into each release), prefix/ (NestDAQ), state/. deploy and rollback refuse to run while a DAQ session or any DAQ process
 # is running. They stop at the first failure; a failure before the switch leaves `current` untouched and removes the
 # half-built release, and a failure after the switch goes back to the previous release. Every call is logged to
-# $E88_ROOT/state/release-log/. The session page is restarted with `sudo -n systemctl restart $E88_SESSION_UNIT`
-# (a sudoers entry for that one command is enough).
+# $E88_ROOT/state/release-log/. The session page runs as a service of the DAQ user with Restart=on-failure, so it is
+# restarted by killing its main process (SIGKILL is a failure for systemd); no root and no sudoers entry are needed.
 set -euo pipefail
 
 O=${E88_ROOT:-/opt/e88daq}
@@ -41,13 +42,17 @@ switch_to() {   # atomic: replace the link in one rename
     ln -sfn "releases/$1" "$O/.current.new" && mv -T "$O/.current.new" "$O/current"
 }
 
+SYSTEMCTL=${E88_SYSTEMCTL:-systemctl}
 restart_service() {
     [[ -n $NO_SERVICE ]] && { say "(service restart skipped)"; return 0; }
-    sudo -n systemctl restart "$UNIT" || return 1
-    local i
-    for i in 1 2 3 4 5 6 7 8 9 10; do
-        if [[ $(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "$SESSION_URL/" || true) == 200 ]]; then
-            say "session page answers 200"; return 0
+    local old new i
+    old=$($SYSTEMCTL show -p MainPID --value "$UNIT" 2>/dev/null || echo 0)
+    [[ ${old:-0} -gt 0 ]] || { say "#E: $UNIT has no main process; start it as root: systemctl start $UNIT"; return 1; }
+    kill -9 "$old" || return 1
+    for i in $(seq 1 20); do
+        new=$($SYSTEMCTL show -p MainPID --value "$UNIT" 2>/dev/null || echo 0)
+        if [[ ${new:-0} -gt 0 && $new != "$old" && $(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "$SESSION_URL/" || true) == 200 ]]; then
+            say "session page restarted (pid $old -> $new) and answers 200"; return 0
         fi
         sleep 1
     done
@@ -131,9 +136,17 @@ cmd_rollback() {
     say "#D: done: current is $(current_tag); log $LOG"
 }
 
+cmd_restart_session() {
+    if daq_busy; then die "the DAQ is running; nothing was changed"; fi
+    say "restart session page at $(date)"
+    restart_service || die "the session page did not come back"
+    say "#D: done; log $LOG"
+}
+
 case ${1:-} in
+    restart-session) cmd_restart_session ;;
     status) cmd_status ;;
     deploy) shift; cmd_deploy "$@" ;;
     rollback) cmd_rollback ;;
-    *) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+    *) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

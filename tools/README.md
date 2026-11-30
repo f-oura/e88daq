@@ -16,5 +16,5 @@ Offline checks of captured data. None of them contacts a board.
   commits, shell scripts parse, the Python tests pass. Nothing is changed.
 - `e88-release status|deploy <tag>|rollback` — on the DAQ host, puts a tagged release in place (clone, build, check, read-only, switch
   `current`, restart the session page) and goes back to the previous one. It refuses to run while a DAQ session or any DAQ process is running, removes a
-  half-built release on failure, and logs every call. Install it as `/opt/e88daq/bin/e88-release`; the restart needs a sudoers entry for
-  `systemctl restart <session unit>` only. See the header of the script for the environment variables.
+  half-built release on failure, and logs every call. Install it as `/opt/e88daq/bin/e88-release`. The session page service (run by the DAQ user, `Restart=on-failure`) is restarted by killing its
+  main process, so no root and no sudoers entry are needed; `restart-session` does only the restart. See the header of the script for the environment variables.
