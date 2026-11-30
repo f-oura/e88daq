@@ -9,3 +9,12 @@ Offline checks of captured data. None of them contacts a board.
   FileSink trailer) and writes the unchanged STF stream of each source to `<role>.stf`.
 - `replay_timeframe_inputs.py` — extracts STF messages from saved per-board files as replay input for `nestdaq/scripts/run-timeframe-chain.py --replay`.
 - `verify_timeframe_replay.py` — checks a replay output against those inputs byte by byte.
+
+## Releases
+
+- `prerelease.sh vX.Y.Z` — checks before a tag is made: the tag name is free, the tree is clean and pushed, the submodules are at the recorded
+  commits, shell scripts parse, the Python tests pass. Nothing is changed.
+- `e88-release status|deploy <tag>|rollback` — on the DAQ host, puts a tagged release in place (clone, build, check, read-only, switch
+  `current`, restart the session page) and goes back to the previous one. It refuses to run while a DAQ session or any DAQ process is running, removes a
+  half-built release on failure, and logs every call. Install it as `/opt/e88daq/bin/e88-release`; the restart needs a sudoers entry for
+  `systemctl restart <session unit>` only. See the header of the script for the environment variables.

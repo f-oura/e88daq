@@ -1,0 +1,139 @@
+#!/usr/bin/env bash
+# Put a tagged release of e88daq in place on the DAQ host, and switch to it.
+#
+#   e88-release status             what is running and which release is current (read only)
+#   e88-release deploy <tag>       clone and build <tag>, check it, make it read-only, switch `current`, restart the session page
+#   e88-release rollback           switch back to the release that was current before the last deploy
+#
+# Layout under $E88_ROOT (default /opt/e88daq): releases/<tag>, current -> releases/<tag>, config/ (local files, linked
+# into each release), prefix/ (NestDAQ), state/. deploy and rollback refuse to run while a DAQ session or any DAQ process
+# is running. They stop at the first failure; a failure before the switch leaves `current` untouched and removes the
+# half-built release, and a failure after the switch goes back to the previous release. Every call is logged to
+# $E88_ROOT/state/release-log/. The session page is restarted with `sudo -n systemctl restart $E88_SESSION_UNIT`
+# (a sudoers entry for that one command is enough).
+set -euo pipefail
+
+O=${E88_ROOT:-/opt/e88daq}
+PREFIX=${E88_PREFIX:-$O/prefix/nestdaq-prefix-eda7287}
+REPO=${E88_REPO:-https://github.com/f-oura/e88daq.git}
+UNIT=${E88_SESSION_UNIT:-e88-daq-session.service}
+SESSION_URL=${E88_SESSION_URL:-http://127.0.0.1:18079}
+NO_SERVICE=${E88_RELEASE_NO_SERVICE:-}      # set for tests: do not touch the service
+STATE=$O/state
+mkdir -p "$STATE/release-log"
+LOG=$STATE/release-log/$(date +%Y%m%d-%H%M%S)-${1:-none}.log
+
+say() { echo "$@" | tee -a "$LOG"; }
+die() { say "#E: $*"; exit 1; }
+
+daq_busy() {
+    local procs session
+    procs=$(pgrep -af 'daqctl|run-timeframe-chain|TimeFrameBuilder|STFBuilder|FileSink|daq-webctl' | grep -v -e pgrep -e e88-release || true)
+    session=$(curl -s --max-time 3 "$SESSION_URL/status.json" 2>/dev/null || true)
+    if [[ -n $procs ]]; then say "DAQ processes:"; say "$procs"; return 0; fi
+    if [[ $session == *'"running": true'* ]]; then say "session page says a session is running"; return 0; fi
+    return 1
+}
+
+current_tag() { local l; l=$(readlink "$O/current" 2>/dev/null || true); echo "${l##*/}"; }
+
+switch_to() {   # atomic: replace the link in one rename
+    ln -sfn "releases/$1" "$O/.current.new" && mv -T "$O/.current.new" "$O/current"
+}
+
+restart_service() {
+    [[ -n $NO_SERVICE ]] && { say "(service restart skipped)"; return 0; }
+    sudo -n systemctl restart "$UNIT" || return 1
+    local i
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+        if [[ $(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "$SESSION_URL/" || true) == 200 ]]; then
+            say "session page answers 200"; return 0
+        fi
+        sleep 1
+    done
+    return 1
+}
+
+release_check() {
+    python3 - "$1" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1] + '/nestdaq/lib')
+import release_info
+i = release_info.check(sys.argv[1])
+print('tag', i['tag'], '| problems', i['problems'], '| allowed_untagged', i['allowed_untagged'])
+sys.exit(1 if i['problems'] or i['allowed_untagged'] else 0)
+PY
+}
+
+cmd_status() {
+    echo "host: $(hostname -s); $(date)"
+    echo "current: $(current_tag) ($(readlink "$O/current" 2>/dev/null || echo none))"
+    echo "releases: $(ls "$O/releases" 2>/dev/null | tr '\n' ' ')"
+    if daq_busy; then echo "DAQ: BUSY"; else echo "DAQ: no process, no session"; fi
+    echo "session page: $(curl -s --max-time 3 "$SESSION_URL/status.json" 2>/dev/null | python3 -c 'import sys,json
+try:
+    d=json.load(sys.stdin); print({k:d.get(k) for k in ("running","controller_up","run_number","no_file")})
+except Exception:
+    print("unreachable or unreadable")')"
+    [[ -n $NO_SERVICE ]] || echo "service $UNIT: $(systemctl is-active "$UNIT" 2>&1 || true)"
+    [[ -f $STATE/release-previous ]] && echo "previous (for rollback): $(cat "$STATE/release-previous")"
+    return 0
+}
+
+cmd_deploy() {
+    local tag=${1:-}
+    [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "usage: e88-release deploy vX.Y.Z"
+    local rel=$O/releases/$tag prev; prev=$(current_tag)
+    say "deploy $tag on $(hostname -s) at $(date); current is ${prev:-none}"
+    [[ ! -e $rel ]] || die "$rel exists (a release is never replaced; use a new tag)"
+    [[ -d $PREFIX ]] || die "NestDAQ prefix not found: $PREFIX"
+    if daq_busy; then die "the DAQ is running; nothing was changed"; fi
+    trap 'rc=$?; if [[ $rc != 0 && -e $rel && ${SWITCHED:-} != 1 ]]; then chmod -R u+w "$rel" 2>/dev/null; rm -rf "$rel"; echo "#E: failed; the half-built $rel was removed, current is unchanged" | tee -a "$LOG"; fi' EXIT
+    git clone -q --branch "$tag" "$REPO" "$rel" >>"$LOG" 2>&1 || die "cannot clone $tag from $REPO"
+    say "commit $(git -C "$rel" rev-parse HEAD)"
+    git -C "$rel" submodule update -q --init --recursive hul/trigger/hul-trigger hul/mtx/hul-mtx3d online-analyzer >>"$LOG" 2>&1 || die "submodule update failed"
+    # config/local is a real directory of links: .gitignore ("/config/local/") ignores a directory, not a link to one
+    mkdir -p "$rel/config/local"
+    for f in "$O"/config/*; do ln -s "$f" "$rel/config/local/$(basename "$f")"; done
+    say "== devices"; NESTDDAQ_PREFIX=$PREFIX "$rel/nestdaq/scripts/build-devices.sh" >>"$LOG" 2>&1 || die "build-devices failed (see $LOG)"
+    say "== online-filter"
+    cmake -S "$rel/online-filter" -B "$rel/build/online-filter" -DCMAKE_PREFIX_PATH="$PREFIX" -DE88_FILTER_BUILD_DEVICES=ON >>"$LOG" 2>&1 || die "online-filter configure failed"
+    cmake --build "$rel/build/online-filter" -j 16 >>"$LOG" 2>&1 || die "online-filter build failed"
+    ctest --test-dir "$rel/build/online-filter" >>"$LOG" 2>&1 || die "online-filter tests failed"
+    if [[ -f $O/config/hul-trigger.env ]]; then
+        say "== HUL trigger tools"
+        ( set -a; . "$O/config/hul-trigger.env"; set +a; "$rel/hul/trigger/build-tools.sh" ) >>"$LOG" 2>&1 || die "HUL trigger tools failed"
+    fi
+    [[ -z $(git -C "$rel" status --short) ]] || die "the release has changed files: $(git -C "$rel" status --short | head -3 | tr '\n' ' ')"
+    say "== release check: $(release_check "$rel")" || die "release check failed"
+    chmod -R a-w "$rel"
+    # Last look at the DAQ right before the switch.
+    if daq_busy; then die "the DAQ started during the build; not switching"; fi
+    echo "$prev" > "$STATE/release-previous"
+    switch_to "$tag"; SWITCHED=1
+    say "current -> $(readlink "$O/current")"
+    if ! restart_service; then
+        say "#E: the session page did not come back; going back to ${prev:-none}"
+        [[ -n $prev ]] && switch_to "$prev" && restart_service || true
+        die "deploy failed after the switch; current is $(current_tag)"
+    fi
+    say "#D: done: current is $(current_tag); log $LOG"
+}
+
+cmd_rollback() {
+    local prev cur; prev=$(cat "$STATE/release-previous" 2>/dev/null || true); cur=$(current_tag)
+    [[ -n $prev && -d $O/releases/$prev ]] || die "no previous release recorded"
+    if daq_busy; then die "the DAQ is running; nothing was changed"; fi
+    say "rollback: $cur -> $prev"
+    echo "$cur" > "$STATE/release-previous"
+    switch_to "$prev"
+    restart_service || die "the session page did not come back"
+    say "#D: done: current is $(current_tag); log $LOG"
+}
+
+case ${1:-} in
+    status) cmd_status ;;
+    deploy) shift; cmd_deploy "$@" ;;
+    rollback) cmd_rollback ;;
+    *) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac
