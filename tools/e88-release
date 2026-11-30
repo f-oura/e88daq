@@ -5,6 +5,7 @@
 #   e88-release deploy <tag>       clone and build <tag>, check it, make it read-only, switch `current`, restart the session page
 #   e88-release rollback           switch back to the release that was current before the last deploy
 #   e88-release restart-session    restart the session page (it reads its code once, at start)
+#   e88-release stop-session       end the running DAQ session with SIGTERM (the launcher switches the HBF off and stops its children); never SIGKILL
 #
 # Layout under $E88_ROOT (default /opt/e88daq): releases/<tag>, current -> releases/<tag>, config/ (local files, linked
 # into each release), prefix/ (NestDAQ), state/. deploy and rollback refuse to run while a DAQ session or any DAQ process
@@ -29,7 +30,7 @@ die() { say "#E: $*"; exit 1; }
 
 daq_busy() {
     local procs session
-    procs=$(pgrep -af 'daqctl|run-timeframe-chain|TimeFrameBuilder|STFBuilder|FileSink|daq-webctl' | grep -v -e pgrep -e e88-release || true)
+    procs=$(pgrep -af '^(python3 [^ ]*(daqctl|run-timeframe-chain)|[^ ]*/bin/(TimeFrameBuilder|STFBuilder|FileSink|daq-webctl|AmQStrTdcSampler))' || true || true)
     session=$(curl -s --max-time 3 "$SESSION_URL/status.json" 2>/dev/null || true)
     if [[ -n $procs ]]; then say "DAQ processes: $(echo "$procs" | wc -l); first: $(echo "$procs" | head -1 | cut -c1-100)"; return 0; fi
     if [[ $session == *'"running": true'* ]]; then say "session page says a session is running"; return 0; fi
@@ -136,6 +137,22 @@ cmd_rollback() {
     say "#D: done: current is $(current_tag); log $LOG"
 }
 
+cmd_stop_session() {
+    # The session is the child `daqctl.py run` of the session page. SIGTERM is its normal way to end: it switches the root HBF
+    # off, stops the devices and the Redis it started, and writes its report. Nothing here sends SIGKILL.
+    local pids i
+    pids=$(pgrep -f '^python3 run-control/daqctl.py run ' | tr '\n' ' ' || true)
+    [[ -n ${pids// /} ]] || { say "no DAQ session process; nothing to stop"; return 0; }
+    say "SIGTERM to the session launcher: $pids"
+    kill -TERM $pids || die "cannot signal $pids"
+    for i in $(seq 1 90); do
+        if ! daq_busy >/dev/null 2>&1; then say "#D: the session ended after $i s; log $LOG"; return 0; fi
+        sleep 1
+    done
+    say "$(daq_busy 2>&1 | head -2)"
+    die "the session is still running after 90 s; nothing was forced. Look at the session log"
+}
+
 cmd_restart_session() {
     if daq_busy; then die "the DAQ is running; nothing was changed"; fi
     say "restart session page at $(date)"
@@ -144,9 +161,10 @@ cmd_restart_session() {
 }
 
 case ${1:-} in
+    stop-session) cmd_stop_session ;;
     restart-session) cmd_restart_session ;;
     status) cmd_status ;;
     deploy) shift; cmd_deploy "$@" ;;
     rollback) cmd_rollback ;;
-    *) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+    *) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
