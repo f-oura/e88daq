@@ -1,7 +1,7 @@
 {
  "input": "hul-matrix-pairs.csv",
- "input_sha256": "40eb3c6872bf68859c16266bf5e8ff4bcaafbf54521399bc478517177741ea2d",
- "index_rule": "element = channel label - 1; TOF = MRPC (MAIN-U), SCH = SC (MZN)",
+ "input_sha256": "c5b0e73f528cbc88e556de69512cfcfec7c18c20bd8f5e72553a4c6d8cae30c9",
+ "index_rule": "element = channel label (no offset); TOF = MRPC (MAIN-U), SCH = SC (MZN)",
  "delay": 0,
  "width": 10,
  "sc_sch_indices": [
@@ -20,7 +20,7 @@
   12,
   13,
   14,
-  16,
+  15,
   17,
   18,
   19,
@@ -29,7 +29,6 @@
   22
  ],
  "mrpc_tof_indices": [
-  0,
   1,
   2,
   3,
@@ -40,15 +39,16 @@
   8,
   9,
   10,
-  11
+  11,
+  12
  ],
  "accepted": {
   "narrow": 65,
   "1bin": 125
  },
  "files": {
-  "matrix2d_narrow.txt": "32482e211e132f5c79764a2c05c663e916fbb665f07c3d5ab3dd05c3be3d302a",
-  "matrix2d_1bin.txt": "11f0a2189fee51af640b6a364a035f93b982107dc0072ef7dea13f6c1668d9d2",
+  "matrix2d_narrow.txt": "2b32e99da845c2472e0c07c6ecd40e6683dc8b71d3129fa323709da4700abbf0",
+  "matrix2d_1bin.txt": "89dfb9133231b4dc59193fcef0e0e45102572eee1d31fdbbeb29e933f42b5508",
   "matrix3d_off.txt": "4e2633280d08b91f39d2d1602e6d8e548ee4f573caa205f3e0ae606629cce2ed",
   "dwg_register.txt": "e1480ab880e670fec852942c1896e0b59597a002f03f878a1eb117bfda883a77",
   "nimo_register.txt": "e62345810459564557fbec8e4cfec061774021765123012f0c37a5304de5cf37"

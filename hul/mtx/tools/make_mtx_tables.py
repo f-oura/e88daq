@@ -11,13 +11,13 @@ Input: a pairs CSV with the columns sc_hul_channel_label, mrpc_hul_channel_label
   mtx-tables.json       parameters, input hash, and the number of accepted elements of every file
 
 Axes of the matrix: TOF (28 elements, the MAIN-U inputs) = MRPC, SCH (64 elements, the MZN inputs) = SC.
-The element index is the input channel label minus 1 (SC labels 1..15 and 17..23 give SCH 0..14 and 16..22).
-That numbering is an assumption until it is checked on the board (see README).
+The element index is the input channel label itself, with no offset (SC labels 0..15 and 17..22 give SCH 0..15 and 17..22;
+MRPC labels 1..12 give TOF 1..12). The label-to-input numbering is not checked on a board yet.
 """
 import argparse, csv, hashlib, json, os, sys
 
 NUM_TOF, NUM_SCH = 28, 64
-TOF_EXT_FIRST = 25          # MAIN-U inputs 25..28 are TOF-Ext, not TOF
+TOF_EXT_FIRST = 24          # MAIN-U elements 24..27 are TOF-Ext, not TOF
 
 
 def matrix_text(title, accepted):
@@ -70,11 +70,11 @@ def main():
     sets = {'narrow': set(), '1bin': set()}
     sc_labels, mrpc_labels = set(), set()
     for r in csv.DictReader(raw.decode().splitlines()):
-        sch = int(r['sc_hul_channel_label']) - 1
-        tof = int(r['mrpc_hul_channel_label']) - 1
+        sch = int(r['sc_hul_channel_label'])
+        tof = int(r['mrpc_hul_channel_label'])
         sc_labels.add(sch); mrpc_labels.add(tof)
-        if not (0 <= sch < NUM_SCH and 0 <= tof < TOF_EXT_FIRST - 1):
-            sys.exit('label out of range: SC %d, MRPC %d' % (sch + 1, tof + 1))
+        if not (0 <= sch < NUM_SCH and 0 <= tof < TOF_EXT_FIRST):
+            sys.exit('label out of range: SC %d, MRPC %d' % (sch, tof))
         if r['accept_narrow'] == '1': sets['narrow'].add((tof, sch))
         if r['accept_1bin'] == '1': sets['1bin'].add((tof, sch))
     if not sets['narrow'] <= sets['1bin']:
@@ -85,7 +85,7 @@ def main():
              'matrix3d_off.txt': matrix3d_text(),
              'dwg_register.txt': dwg_text(a.delay, a.width), 'nimo_register.txt': nimo_text()}
     info = {'input': os.path.basename(a.pairs_csv), 'input_sha256': hashlib.sha256(raw).hexdigest(),
-            'index_rule': 'element = channel label - 1; TOF = MRPC (MAIN-U), SCH = SC (MZN)',
+            'index_rule': 'element = channel label (no offset); TOF = MRPC (MAIN-U), SCH = SC (MZN)',
             'delay': a.delay, 'width': a.width, 'sc_sch_indices': sorted(sc_labels), 'mrpc_tof_indices': sorted(mrpc_labels),
             'accepted': {k: len(v) for k, v in sets.items()}, 'files': {}}
     for name, text in files.items():
