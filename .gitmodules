@@ -4,3 +4,6 @@
 [submodule "hul/trigger/hul-trigger"]
 	path = hul/trigger/hul-trigger
 	url = https://github.com/jparc-saphire/hul-trigger.git
+[submodule "hul/mtx/hul-mtx3d"]
+	path = hul/mtx/hul-mtx3d
+	url = https://github.com/jparc-saphire/hul-mtx3d.git

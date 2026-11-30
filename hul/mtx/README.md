@@ -1,0 +1,40 @@
+# hul/mtx
+
+Parameters for the HUL matrix trigger board (firmware MTX3D-E03E42) and the programs that write them.
+The control software is [jparc-saphire/hul-mtx3d](https://github.com/jparc-saphire/hul-mtx3d), kept as a submodule
+at a pinned commit. It is built against hul-common-lib. The FPGA firmware is not kept here.
+
+| Path | Purpose |
+|---|---|
+| `hul-mtx3d/` | submodule: the program sources (`software/`) |
+| `software/` | the programs built by `build-tools.sh` and `build-info.json`; ignored by Git |
+| `build-tools.sh` | builds the programs from the submodule against an installed hul-common-lib |
+| `param/` | parameter files for E88 |
+
+## Build
+
+```bash
+git submodule update --init hul/mtx/hul-mtx3d          # if the repository was cloned without --recurse-submodules
+amaneq/build-control-tools.sh <work-dir>                # builds hul-common-lib at the pinned commit, if not done yet
+hul/mtx/build-tools.sh <work-dir>/hul-common-lib/install
+```
+
+The script copies `software/` of the submodule to `hul/mtx/software/` and builds there, so the submodule stays clean.
+It records the commit, the hul-common-lib commit and library SHA-256, and the SHA-256 of every program in
+`hul/mtx/software/build-info.json`. It refuses a submodule with local changes or at another commit than the pinned one.
+Nothing here talks to the board.
+
+## Use
+
+Every program takes the board address as the first argument:
+
+| Program | Arguments | Board access |
+|---|---|---|
+| `debug` | `<ip>` | reads the firmware ID and version |
+| `load_register` | `<ip> <register_file>` | writes the delay/width generator settings |
+| `load_nimo` | `<ip> <register_file>` | writes the NIM output selection |
+| `set_nimo` | `<ip> <signal> <port>` | writes one NIM output selection |
+| `load_matrix2d` | `<ip> <matrix_file> <1\|2>` | writes a 2D matrix pattern |
+| `load_matrix3d` | `<ip> <matrix_file>` | writes the 3D matrix pattern |
+
+No wrapper checks or records these writes yet; keep the parameter file and the program output of every write.

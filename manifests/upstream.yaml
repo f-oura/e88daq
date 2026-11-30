@@ -30,3 +30,6 @@ submodules:
   hul/trigger/hul-trigger:
     url: https://github.com/jparc-saphire/hul-trigger.git
     note: pinned by the submodule commit; the control programs are built from software/ by hul/trigger/build-tools.sh
+  hul/mtx/hul-mtx3d:
+    url: https://github.com/jparc-saphire/hul-mtx3d.git
+    note: pinned by the submodule commit; the control programs are built from software/ by hul/mtx/build-tools.sh against hul-common-lib above

@@ -26,7 +26,7 @@ e88daq/
 ├── amaneq/            AMANEQ control tools (pinned build) and board settings
 ├── hul/
 │   ├── trigger/       HUL trigger parameters and register tools
-│   └── mtx/           2D matrix tables, table generation, and upload tools
+│   └── mtx/           matrix trigger parameters and the control programs (hul-mtx3d submodule)
 ├── online-filter/     online filters: SC up/down coincidence with an unbiased prescale, plain prescale (file versions, FairMQ device)
 ├── online-analyzer/   online analyzer (submodule, pinned)
 ├── tools/             offline checks of captured data
