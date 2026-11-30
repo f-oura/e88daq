@@ -100,6 +100,12 @@ Normally these are started by `run-control/daqctl.py`, not by hand.
   - In every run the launcher also leaves the TimeFrameBuilder's debug lines for incomplete time frames (`#D Output incomplete TF`,
     `#D TFB Fail.`) out of `TimeFrameBuilder.log`: it counts them and writes one summary line per minute. Sources that lose heartbeat
     frames made these lines 5 GB in eight hours; the number of incomplete time frames stays in the online analyzer.
+  - `--dqm-bind IPV4:PORT` (with `--no-file`) lets an online monitor on another host see a run that writes no file: a plain FairMQ proxy
+    (`fairmq-proxy`, started by the launcher, `DqmRelay.log`) takes the `dqm` output of the TimeFrameBuilder from its same-host socket and pushes it to
+    `tcp://IPV4:PORT`; the monitor (`nda-online-monitor --control static --channel-config name=in,type=pull,method=connect,address=tcp://IPV4:PORT`)
+    connects to it. No monitor and no ROOT are needed on the DAQ host. The TimeFrameBuilder skips the output when the proxy cannot take it, so a slow
+    or absent monitor does not slow the DAQ down. Without `--no-file` the option is ignored, so one command line serves both kinds of run; it excludes
+    `--analyzer-http`. The port is open to every host that can reach the address: bind it to a private network.
   - `--no-file` starts no FileSink, so no run file is written; the TimeFrameBuilder runs with `--discard-output true` and
     discards the time frames. Its error line for every discarded time frame (about 0.1 kB, some 0.7 GB per hour) is left out of
     `TimeFrameBuilder.log`: the launcher counts these lines, writes one summary line per minute, and records the total in

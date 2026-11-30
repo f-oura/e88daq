@@ -208,6 +208,14 @@ class WebctlTests(unittest.TestCase):
         self.assertIn('--no-file',cmd);self.assertIn('--analyzer-http',cmd)
         # the chain decides to skip the filter; daqctl passes the options unchanged
         self.assertIn('--sc-filter-prescale',cmd)
+    def test_dqm_bind_passed_to_timeframe_chain(self):
+        cmd=self.run_with(['--webctl','127.0.0.1:8080','--no-file','--dqm-bind','192.0.2.5:5601'])
+        self.assertEqual(cmd[cmd.index('--dqm-bind')+1],'192.0.2.5:5601');self.assertIn('--no-file',cmd)
+    def test_dqm_bind_rejected_with_analyzer_or_outside_timeframe_run(self):
+        for extra,builder in ((['--analyzer-http','127.0.0.1:18090'],'timeframe'),([],'separate-stf')):
+            with tempfile.TemporaryDirectory() as d, patch.object(m,'inspect') as inspect:
+                rc=m.main(SETUP+['run','--reader','/r','--writer','/w','--set-hbfstate','/h','--out',d+'/run','--builder',builder,'--no-file','--dqm-bind','192.0.2.5:5601']+extra)
+                self.assertEqual(rc,2);inspect.assert_not_called()
     def test_no_file_outcome(self):
         with tempfile.TemporaryDirectory() as d:
             out=pathlib.Path(d)/'run';(out/'timeframe').mkdir(parents=True)

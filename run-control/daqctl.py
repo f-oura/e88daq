@@ -141,6 +141,7 @@ def main(argv=None):
     ap.add_argument('--e88-param', help='E88 parameter index for the SC filter (required with --sc-filter-prescale) and the online analyzer')
     ap.add_argument('--prescale-filter', type=int, metavar='N', help='timeframe run: also write run<NNNNNN>_ps.dat with 1 of N time frames (plain prescale on the side output)')
     ap.add_argument('--analyzer-http', metavar='ADDR:PORT', help='timeframe run: run the online analyzer on the run file and serve its histograms here')
+    ap.add_argument('--dqm-bind', metavar='IPV4:PORT', help='timeframe run, with --no-file: bind the dqm side output here for an online monitor on another host (see run-timeframe-chain.py)')
     ap.add_argument('--no-file', action='store_true', help='timeframe run: write no run file (side-output filters are skipped; the online analyzer reads the data stream)')
     ap.add_argument('--allow-untagged', action='store_true', help='run: start although this checkout is not a clean tag (a test); recorded in the report and in the run list entries')
     ap.add_argument('--hul-trgctl', metavar='TRGCTL', help='run: path of hul/trigger/trgctl.py; reads the HUL trigger firmware version (read only) for the run list entries (needs HUL_TRIGGER_IP)')
@@ -182,6 +183,10 @@ def main(argv=None):
             result['online_analyzer'] = {'http': args.analyzer_http, 'e88_param': args.e88_param}
         if args.no_file and (args.action != 'run' or args.builder != 'timeframe'):
             raise ValueError('--no-file applies to the timeframe run only')
+        if args.dqm_bind and (args.action != 'run' or args.builder != 'timeframe'):
+            raise ValueError('--dqm-bind applies to the timeframe run only')
+        if args.dqm_bind and args.analyzer_http:
+            raise ValueError('--dqm-bind and --analyzer-http are exclusive')
         result['no_file'] = args.no_file
         if args.sc_filter_prescale is not None or args.prescale_filter is not None:
             if args.action != 'run' or args.builder != 'timeframe':
@@ -247,6 +252,8 @@ def main(argv=None):
                     cmd += ['--analyzer-http', args.analyzer_http]
                     if args.e88_param and args.sc_filter_prescale is None:
                         cmd += ['--e88-param', args.e88_param]
+                if args.dqm_bind:
+                    cmd += ['--dqm-bind', args.dqm_bind]
                 if args.no_file:
                     cmd += ['--no-file']
             else:

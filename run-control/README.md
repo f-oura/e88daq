@@ -47,6 +47,7 @@ version for the run list; needs `HUL_TRIGGER_IP`, see `../config/hul-trigger.env
 - `run --no-file` (timeframe run) writes no run file: there is no FileSink, and the TimeFrameBuilder discards the time frames.
   Side-output filters are skipped. With `--analyzer-http` the analyzer reads the data stream instead (the TimeFrameBuilder side
   output, best effort: time frames the analyzer cannot take in time are skipped for it). The result is `NO_FILE`.
+  `--dqm-bind IPV4:PORT` (timeframe run, with `--no-file`) sends the data stream to an online monitor on another host; see `../nestdaq/README.md`.
 - `session-server.py` serves a small page (loopback only, behind the password-protected proxy of the experiment portal) that
   starts such a `--webctl` session with an explicit run number and shows the result of the last one. A checkbox starts the
   session with `--no-file`. For the controller page of the running session it also answers `recording.json` (whether the session

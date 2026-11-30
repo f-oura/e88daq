@@ -162,6 +162,7 @@ def main():
     p.add_argument('--analyzer-exe',type=Path,default=ROOT/'build/online-analyzer/bin/nda-replay',help='online analyzer executable (nda-replay)')
     p.add_argument('--monitor-exe',type=Path,default=ROOT/'build/online-analyzer/bin/nda-online-monitor',help='online analyzer device for --no-file (nda-online-monitor)')
     p.add_argument('--analyzer-memory-gb',type=float,default=ANALYZER_MEMORY_GB,help='address-space limit of the online analyzer in GiB (0: none); when it is reached only the analyzer stops')
+    p.add_argument('--dqm-bind',metavar='IPV4:PORT',help='with --no-file: the dqm side output is bound at tcp://IPV4:PORT for an online monitor on another host to connect to (no monitor is started here; not with --analyzer-http; ignored without --no-file, so the same command serves both kinds of run)')
     p.add_argument('--no-file',action='store_true',help='write no run file (no FileSink); with --analyzer-http the analyzer reads the dqm side output')
     p.add_argument('--allow-untagged',action='store_true',help='live: start although the checkout is not a clean tag (a test); recorded in the run list entries')
     p.add_argument('--preflight',type=Path,help='board status JSON read before the session (daqctl.py writes it); copied into the run list snapshot')
@@ -201,6 +202,14 @@ def main():
         stem=data_file.parent/f'run{a.run_number:06d}_{suffix}'
         for x in [stem.with_suffix('.dat'),Path(f'{stem}.marks.tsv'),Path(f'{stem}.summary.json')]:
             if x.exists():p.error(f'refusing existing filter output: {x}')
+    if a.dqm_bind:
+        if not a.no_file:
+            print('#W: --dqm-bind is used only with --no-file; ignored for this run',file=sys.stderr,flush=True);a.dqm_bind=None
+    if a.dqm_bind:
+        if a.analyzer_http:p.error('--dqm-bind and --analyzer-http are exclusive: the monitor of --dqm-bind runs elsewhere')
+        host,_,port=a.dqm_bind.rpartition(':')
+        if not re.fullmatch(r'(\d{1,3}\.){3}\d{1,3}',host) or any(int(x)>255 for x in host.split('.')) or host=='0.0.0.0' or not port.isdigit() or not 1024<=int(port)<=65535:
+            p.error('--dqm-bind: a specific IPv4 address (not 0.0.0.0) and a port 1024-65535 are expected')
     if a.analyzer_http:
         try:parse_http(a.analyzer_http)
         except ValueError as exc:p.error(str(exc))
@@ -307,6 +316,10 @@ def main():
         if monitor:
             endpoints+=[('TimeFrameBuilder','dqm','push','bind'),('OnlineMonitor','in','pull','connect')]
             links.append(('TimeFrameBuilder','dqm','OnlineMonitor','in'))
+        if a.dqm_bind:
+            endpoints.append(('TimeFrameBuilder','dqm','push','bind'))
+            report['dqm_external']={'bind':f'tcp://{a.dqm_bind}','relay':'fairmq-proxy (DqmRelay.log): dqm of the TimeFrameBuilder (same-host ipc) -> this address',
+                                    'note':'a monitor on another host connects to this address; the TimeFrameBuilder skips the output when its receiver is full'}
         if sc_filter:
             # Side output: TimeFrameBuilder dqm -> ScFilter -> FilterSink (run<NNNNNN>_sc.dat or _ps.dat).
             endpoints+=[('TimeFrameBuilder','dqm','push','bind'),('ScFilter','in','pull','connect'),('ScFilter','out','push','bind'),('FilterSink','in','pull','connect')]
@@ -337,6 +350,14 @@ def main():
             margs=['--in-chan-name','in','--http',f'http:{a.analyzer_http}','--monitor-run-number',str(a.run_number),'--expect-fem',','.join(str(setup['data_sources'][role]['endpoint']) for role in roles.values())]
             if a.e88_param:margs+=['--e88-param',a.e88_param.resolve()]
             launch('OnlineMonitor',command('OnlineMonitor',a.monitor_exe.resolve(),margs),preexec=analyzer_limits(a.analyzer_memory_gb))
+        if a.dqm_bind:
+            # A plain FairMQ proxy outside the topology: the dqm output of the TimeFrameBuilder is bound at an ipc address that follows from
+            # the device id; the proxy pulls from it and pushes to the TCP address the remote monitor connects to. Best effort: if it
+            # dies, only the remote monitor is lost.
+            launch('DqmRelay',[a.prefix/'bin/fairmq-proxy','--id',f'DqmRelay-{tag}','--control','static','--transport','zeromq','--color','0','--severity','info',
+                               '--in-channel','data-in','--out-channel','data-out','--channel-config',
+                               f'name=data-in,type=pull,method=connect,address=ipc://@/tmp/nestdaq//TimeFrameBuilder/TimeFrameBuilder-{tag}/dqm[0],rcvBufSize=4',
+                               f'name=data-out,type=push,method=bind,address=tcp://{a.dqm_bind},sndBufSize=4'])
         for group in ['TimeFrameBuilder',f'TimeFrameBuilder-{tag}']:r('HSET','parameters:'+group,'metrics-uri',f'tcp://127.0.0.1:{port}/0',db=2)
         launch('TimeFrameBuilder',command('TimeFrameBuilder',a.prefix/'bin/TimeFrameBuilder',['--in-chan-name','in','--out-chan-name','out','--buffer-timeout','2000','--buffer-depth-limit','10000','--output-incomplete-tf','true','--discard-output','true' if a.no_file else 'false']),drop=(DISCARD_LINE,*FLOOD_LINES) if a.no_file else FLOOD_LINES)
         for index,(svc,role) in enumerate(roles.items()):
