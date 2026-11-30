@@ -5,6 +5,7 @@ Input: a pairs CSV with the columns sc_hul_channel_label, mrpc_hul_channel_label
 (one row per SC group x MRPC group). Output (written to --out, never overwritten):
   matrix2d_narrow.txt   accepted pairs with accept_narrow = 1      (for load_matrix2d ... 1)
   matrix2d_1bin.txt     accepted pairs with accept_1bin = 1        (for load_matrix2d ... 2)
+  matrix2d_off.txt      2D matrix, all zero (to switch the 2D triggers off)
   matrix3d_off.txt      3D matrix, all zero (BH2 is not used)      (for load_matrix3d)
   dwg_register.txt      delay/width generator settings             (for load_register)
   nimo_register.txt     NIM output selection                       (for load_nimo)
@@ -82,6 +83,7 @@ def main():
     os.makedirs(a.out)          # fails when it exists: no overwrite
     files = {'matrix2d_narrow.txt': matrix_text('narrow acceptance', sets['narrow']),
              'matrix2d_1bin.txt': matrix_text('acceptance with one cell of margin', sets['1bin']),
+             'matrix2d_off.txt': matrix_text('all off', set()),
              'matrix3d_off.txt': matrix3d_text(),
              'dwg_register.txt': dwg_text(a.delay, a.width), 'nimo_register.txt': nimo_text()}
     info = {'input': os.path.basename(a.pairs_csv), 'input_sha256': hashlib.sha256(raw).hexdigest(),

@@ -37,4 +37,14 @@ Every program takes the board address as the first argument:
 | `load_matrix2d` | `<ip> <matrix_file> <1\|2>` | writes a 2D matrix pattern |
 | `load_matrix3d` | `<ip> <matrix_file>` | writes the 3D matrix pattern |
 
-No wrapper checks or records these writes yet; keep the parameter file and the program output of every write.
+The programs do not validate their files (a missing or unknown key writes default or garbage values, a long matrix file overruns a buffer),
+so write through `mtxctl.py`, which checks the file first, records every write, and never retries:
+
+```bash
+hul/mtx/mtxctl.py check matrix2d hul/mtx/param/v2/matrix2d_narrow.txt                 # no board access
+hul/mtx/mtxctl.py version --ip <ip> --out <new dir>                                   # read only
+hul/mtx/mtxctl.py write matrix2d <file> --index 1 --ip <ip> --out <new dir> [--state-dir DIR]
+```
+
+The board address is given on the command line or in `HUL_MTX_IP`. The matrix patterns and the delay/width registers are write-only
+through these programs: a successful write means that no program error was seen, not that the board holds the pattern.
