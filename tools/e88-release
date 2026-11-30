@@ -5,6 +5,7 @@
 #   e88-release deploy <tag>       clone and build <tag>, check it, make it read-only, switch `current`, restart the session page
 #   e88-release rollback           switch back to the release that was current before the last deploy
 #   e88-release restart-session    restart the session page (it reads its code once, at start)
+#   e88-release sync               copy the records kept on this host (state/, config/) to a shared directory, one way, nothing is deleted
 #   e88-release stop-session       end the running DAQ session with SIGTERM (the launcher switches the HBF off and stops its children); never SIGKILL
 #
 # Layout under $E88_ROOT (default /opt/e88daq): releases/<tag>, current -> releases/<tag>, config/ (local files, linked
@@ -123,6 +124,7 @@ cmd_deploy() {
         [[ -n $prev ]] && switch_to "$prev" && restart_service || true
         die "deploy failed after the switch; current is $(current_tag)"
     fi
+    cmd_sync
     say "#D: done: current is $(current_tag); log $LOG"
 }
 
@@ -137,6 +139,23 @@ cmd_rollback() {
     say "#D: done: current is $(current_tag); log $LOG"
 }
 
+SYNC_DEST=${E88_SYNC_DEST:-/e88/u/e88daq/work/e88daq-sessions/$(hostname -s)-state}
+cmd_sync() {
+    # One way and best effort: the records stay on the local disk while the DAQ runs (a stalled shared disk must not stop the DAQ);
+    # this copies them afterwards. Files above 200 MB (large device logs) are left out and listed. Nothing is deleted at the destination.
+    command -v rsync >/dev/null || { say "#W: rsync is not installed; nothing copied"; return 0; }
+    mkdir -p "$SYNC_DEST" 2>/dev/null || { say "#W: cannot create $SYNC_DEST; nothing copied"; return 0; }
+    local d rc=0
+    for d in state/sessions state/hul state/release-log config; do
+        [[ -d $O/$d ]] || continue
+        mkdir -p "$SYNC_DEST/$d"
+        timeout 300 rsync -a --update --max-size=200M "$O/$d/" "$SYNC_DEST/$d/" >>"$LOG" 2>&1 || { say "#W: copy of $d failed or timed out (rc $?)"; rc=1; }
+    done
+    find "$O/state/sessions" -type f -size +200M 2>/dev/null | head -5 | while read -r f; do say "left out (above 200 MB): $f"; done
+    say "synced to $SYNC_DEST (rc $rc)"
+    return 0
+}
+
 cmd_stop_session() {
     # The session is the child `daqctl.py run` of the session page. SIGTERM is its normal way to end: it switches the root HBF
     # off, stops the devices and the Redis it started, and writes its report. Nothing here sends SIGKILL.
@@ -147,7 +166,7 @@ cmd_stop_session() {
     say "SIGTERM to the session launcher: $pids"
     kill -TERM $pids || die "cannot signal $pids"
     for i in $(seq 1 90); do
-        if ! daq_busy >/dev/null 2>&1; then say "#D: the session ended after $i s; log $LOG"; return 0; fi
+        if ! daq_busy >/dev/null 2>&1; then say "#D: the session ended after $i s; log $LOG"; cmd_sync; return 0; fi
         sleep 1
     done
     say "$(daq_busy 2>&1 | head -2)"
@@ -162,10 +181,11 @@ cmd_restart_session() {
 }
 
 case ${1:-} in
+    sync) cmd_sync ;;
     stop-session) cmd_stop_session ;;
     restart-session) cmd_restart_session ;;
     status) cmd_status ;;
     deploy) shift; cmd_deploy "$@" ;;
     rollback) cmd_rollback ;;
-    *) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+    *) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
