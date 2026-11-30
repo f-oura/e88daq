@@ -1,0 +1,6 @@
+# NIM output selection. 0 Trig3D, 1 Trig2Dveto1, 2 Trig2Dveto2, 3 Trig2D1, 4 Trig2D2, 5 tofOR, 6 schOR, 7 bh2OR
+# PROVISIONAL: which result goes to the trigger board is not decided.
+OUT1  3
+OUT2  4
+OUT3  5
+OUT4  6
