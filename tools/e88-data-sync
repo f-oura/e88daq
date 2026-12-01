@@ -10,6 +10,7 @@
 #                     K, M or G (50M = 50 MB/s). Default: normal. low = 10M, normal = 50M, high = 200M, unlimited = no limit.
 #   --jobs N          N rsync processes side by side, sharing the rate (default 1; several help on a long, slow path).
 #   --min-age MIN     leave out files changed less than MIN minutes ago, so that a file still being written is not copied (default 15).
+#   --only GLOB       copy only the files whose name matches GLOB, e.g. 'run00002[234]*' (repeatable; any match is enough).
 #   --exclude PATTERN an rsync exclude pattern (repeatable).
 #   --dry-run         list what would be copied; copy nothing.
 #   --verify          after the copy, compare the checksums of the files that were copied; exit 1 if any differs. Reads every file on both sides.
@@ -24,7 +25,7 @@ set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 DEST=""; RATE=normal; JOBS=1; MIN_AGE=15; DRY=0; VERIFY=0; CONFIG=""
-SOURCES=(); EXCLUDES=()
+SOURCES=(); EXCLUDES=(); ONLY=()
 
 die() { echo "#E: $*" >&2; exit 2; }
 
@@ -49,6 +50,7 @@ while (($#)); do
         --jobs) JOBS=${2:?}; shift 2 ;;
         --min-age) MIN_AGE=${2:?}; shift 2 ;;
         --exclude) EXCLUDES+=("${2:?}"); shift 2 ;;
+        --only) ONLY+=("${2:?}"); shift 2 ;;
         --dry-run) DRY=1; shift ;;
         --verify) VERIFY=1; shift ;;
         --config) shift 2 ;;
@@ -106,10 +108,14 @@ for src in "${SOURCES[@]}"; do
     [[ -n $name ]] || name=$(basename "$src")
     [[ $name =~ ^[A-Za-z0-9._-]+$ ]] || die "bad destination name: $name"
     list=$TMP/$name.list
-    find "$src" -type f -mmin +"$MIN_AGE" -printf '%P\n' | sort >"$list"
+    find_args=(-type f -mmin +"$MIN_AGE")
+    if ((${#ONLY[@]})); then
+        find_args+=(\( -false); for g in "${ONLY[@]}"; do find_args+=(-o -name "$g"); done; find_args+=(\))
+    fi
+    find "$src" "${find_args[@]}" -printf '%P\n' | sort >"$list"
     n=$(wc -l <"$list")
-    if ((n == 0)); then say "$name: no file older than ${MIN_AGE} min"; continue; fi
-    say "$name: $n files older than ${MIN_AGE} min"
+    if ((n == 0)); then say "$name: no file older than ${MIN_AGE} min${ONLY[*]:+ matching ${ONLY[*]}}"; continue; fi
+    say "$name: $n files older than ${MIN_AGE} min${ONLY[*]:+ matching ${ONLY[*]}}"
     split -n "l/$JOBS" -d "$list" "$TMP/$name.chunk."
     pids=()
     for chunk in "$TMP/$name".chunk.*; do

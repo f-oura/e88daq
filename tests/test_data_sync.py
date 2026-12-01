@@ -44,6 +44,12 @@ class DataSyncTest(unittest.TestCase):
         self.assertTrue((self.dest / 'bench' / 'a.dat').exists())
         self.assertFalse((self.dest / 'junkdata').exists())
 
+    def test_only_selects_files_by_name(self):
+        p = self.run_tool('--only', 'a.*')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertTrue((self.dest / 'junkdata' / 'a.dat').exists())
+        self.assertFalse((self.dest / 'junkdata' / 'sub' / 'b.dat').exists())
+
     def test_dry_run_copies_nothing(self):
         p = self.run_tool('--dry-run')
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
