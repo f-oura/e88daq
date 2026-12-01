@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+# One-way copy of the data directories of a DAQ host to another place (a directory on another host reached by ssh, or a local path).
+#
+#   e88-data-sync [options]
+#
+#   --dest DEST       where to copy to: [user@]host:/path or /path. Each source directory goes to DEST/<its name>/ unless --source gives another name.
+#   --source DIR[=NAME]  a directory to copy (repeatable), to DEST/NAME/ (default NAME: the directory's own name, so
+#                     --source /data/junkdata=bench copies it to DEST/bench/). Default: the directories in E88_SYNC_SOURCES.
+#   --rate RATE       the total transfer speed: low, normal, high, unlimited, or a number of bytes per second with an optional
+#                     K, M or G (50M = 50 MB/s). Default: normal. low = 10M, normal = 50M, high = 200M, unlimited = no limit.
+#   --jobs N          N rsync processes side by side, sharing the rate (default 1; several help on a long, slow path).
+#   --min-age MIN     leave out files changed less than MIN minutes ago, so that a file still being written is not copied (default 15).
+#   --exclude PATTERN an rsync exclude pattern (repeatable).
+#   --dry-run         list what would be copied; copy nothing.
+#   --verify          after the copy, compare the checksums of the files that were copied; exit 1 if any differs. Reads every file on both sides.
+#   --config FILE     a shell file setting E88_SYNC_DEST, E88_SYNC_SOURCES, E88_SYNC_SSH_OPTS, E88_SYNC_LOG_DIR
+#                     (default: config/local/data-sync.env of this repository, if it exists). Options on the command line win.
+#
+# Nothing is deleted at the destination, and a file that exists there with the same size and time is not sent again. An interrupted
+# copy continues where it stopped (partial files are kept). Files are never changed or removed at the source. Only one copy runs at a time
+# (a lock in the log directory). Every call writes a log in E88_SYNC_LOG_DIR (default ~/.local/state/e88-data-sync).
+# Run it from a session that can reach the destination without a password (ssh key); it never asks.
+set -euo pipefail
+
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+DEST=""; RATE=normal; JOBS=1; MIN_AGE=15; DRY=0; VERIFY=0; CONFIG=""
+SOURCES=(); EXCLUDES=()
+
+die() { echo "#E: $*" >&2; exit 2; }
+
+usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; }
+
+# Read the config first so that the command line can override it.
+args=("$@")
+for ((i = 0; i < ${#args[@]}; i++)); do [[ ${args[i]} == --config ]] && CONFIG=${args[i+1]:-}; done
+[[ -z $CONFIG && -f $HERE/config/local/data-sync.env ]] && CONFIG=$HERE/config/local/data-sync.env
+if [[ -n $CONFIG ]]; then [[ -r $CONFIG ]] || die "no such config: $CONFIG"; set -a; . "$CONFIG"; set +a; fi
+DEST=${E88_SYNC_DEST:-}
+[[ -n ${E88_SYNC_SOURCES:-} ]] && read -r -a SOURCES <<<"$E88_SYNC_SOURCES"
+SSH_OPTS=${E88_SYNC_SSH_OPTS:-}
+LOG_DIR=${E88_SYNC_LOG_DIR:-$HOME/.local/state/e88-data-sync}
+CLI_SOURCES=()
+
+while (($#)); do
+    case $1 in
+        --dest) DEST=${2:?}; shift 2 ;;
+        --source) CLI_SOURCES+=("${2:?}"); shift 2 ;;
+        --rate) RATE=${2:?}; shift 2 ;;
+        --jobs) JOBS=${2:?}; shift 2 ;;
+        --min-age) MIN_AGE=${2:?}; shift 2 ;;
+        --exclude) EXCLUDES+=("${2:?}"); shift 2 ;;
+        --dry-run) DRY=1; shift ;;
+        --verify) VERIFY=1; shift ;;
+        --config) shift 2 ;;
+        -h|--help) usage; exit 0 ;;
+        *) die "unknown option: $1 (see --help)" ;;
+    esac
+done
+((${#CLI_SOURCES[@]})) && SOURCES=("${CLI_SOURCES[@]}")
+
+[[ -n $DEST ]] || die "no destination: give --dest or set E88_SYNC_DEST"
+((${#SOURCES[@]})) || die "no source directory: give --source or set E88_SYNC_SOURCES"
+[[ $JOBS =~ ^[1-9][0-9]*$ ]] || die "--jobs must be a positive integer"
+[[ $MIN_AGE =~ ^[0-9]+$ ]] || die "--min-age must be a number of minutes"
+command -v rsync >/dev/null || die "rsync is not installed"
+
+to_bytes() {   # low|normal|high|unlimited|N[K|M|G] -> bytes per second (0 = no limit)
+    case $1 in
+        low) echo $((10 * 1000 * 1000)) ;;
+        normal) echo $((50 * 1000 * 1000)) ;;
+        high) echo $((200 * 1000 * 1000)) ;;
+        unlimited|0) echo 0 ;;
+        *[0-9]K|*[0-9]k) echo $((${1%[Kk]} * 1000)) ;;
+        *[0-9]M|*[0-9]m) echo $((${1%[Mm]} * 1000 * 1000)) ;;
+        *[0-9]G|*[0-9]g) echo $((${1%[Gg]} * 1000 * 1000 * 1000)) ;;
+        *[!0-9]*|'') die "bad --rate: $1 (low, normal, high, unlimited, or N[K|M|G] bytes per second)" ;;
+        *) echo "$1" ;;
+    esac
+}
+BYTES=$(to_bytes "$RATE")
+# rsync counts KiB/s per process; the total is shared by the processes.
+BWLIMIT=0
+if ((BYTES > 0)); then BWLIMIT=$((BYTES / 1024 / JOBS)); ((BWLIMIT < 1)) && BWLIMIT=1; fi
+
+mkdir -p "$LOG_DIR"
+LOG=$LOG_DIR/$(date +%Y%m%d-%H%M%S).log
+say() { echo "$*" | tee -a "$LOG"; }
+exec 9>"$LOG_DIR/lock"
+flock -n 9 || die "another copy is running (lock: $LOG_DIR/lock)"
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/e88-data-sync.XXXXXX"); trap 'rm -rf "$TMP"' EXIT
+mkdir "$TMP/out"
+
+RSH=(ssh -o BatchMode=yes -o ConnectTimeout=20 $SSH_OPTS)
+RSYNC=(rsync -rt --partial --no-owner --no-group --no-perms --chmod=Dug+rwx,Fug+rw,o+r --itemize-changes --stats -e "${RSH[*]}")
+for p in "${EXCLUDES[@]}"; do RSYNC+=(--exclude "$p"); done
+((DRY)) && RSYNC+=(--dry-run)
+
+say "e88-data-sync $(date '+%F %T')  dest=$DEST  rate=$RATE ($BYTES B/s total, ${BWLIMIT} KiB/s per process)  jobs=$JOBS  min-age=${MIN_AGE}min  dry-run=$DRY"
+rc=0
+# rsync creates only the last directory of a destination: make the local base directory (a remote one has to exist).
+[[ $DEST != *:* && $DRY == 0 ]] && mkdir -p "$DEST"
+for src in "${SOURCES[@]}"; do
+    name=""; [[ $src == *=* ]] && { name=${src#*=}; src=${src%%=*}; }
+    src=${src%/}
+    [[ -d $src ]] || { say "#W: not a directory, skipped: $src"; rc=1; continue; }
+    [[ -n $name ]] || name=$(basename "$src")
+    [[ $name =~ ^[A-Za-z0-9._-]+$ ]] || die "bad destination name: $name"
+    list=$TMP/$name.list
+    find "$src" -type f -mmin +"$MIN_AGE" -printf '%P\n' | sort >"$list"
+    n=$(wc -l <"$list")
+    if ((n == 0)); then say "$name: no file older than ${MIN_AGE} min"; continue; fi
+    say "$name: $n files older than ${MIN_AGE} min"
+    split -n "l/$JOBS" -d "$list" "$TMP/$name.chunk."
+    pids=()
+    for chunk in "$TMP/$name".chunk.*; do
+        opts=("${RSYNC[@]}" --files-from "$chunk")
+        ((BWLIMIT > 0)) && opts+=(--bwlimit "$BWLIMIT")
+        rsync_out=$TMP/out/$(basename "$chunk")
+        ( "${opts[@]}" "$src/" "$DEST/$name/" >"$rsync_out" 2>&1; echo $? >"$rsync_out.rc" ) &
+        pids+=($!)
+    done
+    wait "${pids[@]}" || true
+    for chunk in "$TMP/$name".chunk.*; do
+        out=$TMP/out/$(basename "$chunk")
+        cat "$out" >>"$LOG"
+        r=$(cat "$out.rc" 2>/dev/null || echo 1)
+        if ((r != 0)); then say "#W: $name: rsync exited with $r ($(basename "$chunk"))"; rc=1; fi
+        grep -E '^(Number of regular files transferred|Total transferred file size|Total bytes sent)' "$out" | sed "s/^/$name: /" | tee -a "$LOG" || true
+    done
+    if ((VERIFY && !DRY)); then
+        say "$name: verifying checksums"
+        v=$(rsync -rn --checksum --itemize-changes --no-owner --no-group --no-perms -e "${RSH[*]}" --files-from "$list" "$src/" "$DEST/$name/" 2>&1 | grep -E '^[<>c.]f' || true)
+        if [[ -n $v ]]; then say "#W: $name: differs after the copy:"; echo "$v" | tee -a "$LOG"; rc=1; else say "$name: checksums agree"; fi
+    fi
+done
+((rc == 0)) && say "done (log: $LOG)" || say "finished with problems (log: $LOG)"
+exit $rc
