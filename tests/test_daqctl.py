@@ -194,6 +194,12 @@ class WebctlTests(unittest.TestCase):
         rc,report,capture=self.mezzanine_run('run',0)
         self.assertEqual(rc,2);capture.assert_not_called()
         self.assertIn('polarity inversion is 0, configured 1',report['error'])
+    def test_run_refuses_an_hrtdc_board_missing_from_the_mezzanine_configuration(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(m,'inspect',return_value={'linked':True,'ready':True}), patch.object(m,'read',return_value=0), patch.object(m,'capture_with_receiver_output') as capture:
+            cfg=pathlib.Path(d,'mzn.yaml');cfg.write_text('boards: {}\n')
+            with patch.object(m.mznctl,'survey',return_value={}):
+                rc=m.main(SETUP+['run','--reader','/r','--mezzanines',str(cfg),'--mzn-reader','/mr','--out',d+'/run','--run-number','42','--data-dir',d,'--set-hbfstate','/h','--writer','/w','--prescale-filter','100'])
+            capture.assert_not_called();self.assertEqual(rc,2)
     def test_status_reports_the_mezzanine_mismatch_without_failing(self):
         rc,report,_=self.mezzanine_run('status',0)
         self.assertEqual(rc,0)

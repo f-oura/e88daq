@@ -9,6 +9,10 @@ boards:                 # names are the data_sources of setup.yaml
   hrtdc:
     slots: [up, low]    # mezzanines to read; default [up, low]
     inversion: 1        # polarity inversion (leading and trailing swapped) for all 32 channels of the mezzanine;
-                        # 0 or 1, or {up: 1, low: 0}; leave the key out to read without checking
+                        # 0 or 1, or {up: 1, low: 0}; required for every listed mezzanine
   hrtdc-last:
     slots: [up]
+    inversion: 0
+
+# Every HR-TDC board of setup.yaml must be listed and every listed mezzanine needs an explicit inversion, so that no mezzanine is
+# left out: mznctl.py check/set and `daqctl.py run --mezzanines` refuse an incomplete configuration.

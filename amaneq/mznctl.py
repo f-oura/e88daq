@@ -10,6 +10,8 @@ of all 32 channels of that mezzanine. The register returns to 0 when the mezzani
   mznctl.py check       --manifest M --config C --reader read_mzn_register --out DIR     read only; exit 1 if it differs from C
   mznctl.py set         --manifest M --config C --reader ... --writer write_mzn_register --out DIR --yes   writes bit 2 only
 
+Every HR-TDC board of the setup must be in the configuration, each listed mezzanine with an explicit inversion (0 or 1), so that no
+mezzanine is left out: `check` and `set` refuse an incomplete configuration, `set` writes and reads back every one.
 Only bit 2 is changed (read-modify-write); bit 0 (LUT bypass) and bit 1 (automatic page switch) keep their values.
 The tools are amaneq-soft's read_mzn_register / write_mzn_register (see build-control-tools.sh).
 """
@@ -74,6 +76,15 @@ def load_config(path):
             raise ValueError(f'{name}: inversion given for a slot that is not listed')
         boards[name] = row
     return {'expected_version': expected, 'boards': boards}
+
+
+def completeness(config, hrtdc_names):
+    """Problems that would leave a mezzanine without a setting: an HR-TDC board of the setup that the configuration does not
+    name, and a listed mezzanine without an explicit inversion (0 or 1)."""
+    problems = [f'{name}: HR-TDC board of the setup is not in the mezzanine configuration' for name in sorted(set(hrtdc_names) - set(config['boards']))]
+    for name, slots in config['boards'].items():
+        problems += [f'{name}/{slot}: no inversion value (0 or 1) in the configuration' for slot, row in slots.items() if row['inversion'] is None]
+    return problems
 
 
 def survey(run, reader, endpoints, config):
@@ -145,6 +156,11 @@ def record(found):
             for name, slots in found.items()}
 
 
+def hrtdc_boards_of(manifest_path):
+    manifest = yaml.safe_load(pathlib.Path(manifest_path).read_text())
+    return [name for name, b in manifest['operational_control']['boards'].items() if b.get('role') == 'hrtdc']
+
+
 def endpoints_of(manifest_path):
     manifest = yaml.safe_load(pathlib.Path(manifest_path).read_text())
     return {name: src['endpoint'] for name, src in manifest['data_sources'].items()}
@@ -169,6 +185,9 @@ def main(argv=None, run=default_run):
     try:
         config = load_config(args.config)
         endpoints = endpoints_of(args.manifest)
+        report['incomplete'] = completeness(config, hrtdc_boards_of(args.manifest))
+        if report['incomplete'] and args.action != 'survey':
+            raise MznError('the mezzanine configuration is incomplete; nothing written: ' + '; '.join(report['incomplete']))
         if args.action == 'set':
             report['written'] = apply(run, args.reader, args.writer, endpoints, config)
         found = survey(run, args.reader, endpoints, config)

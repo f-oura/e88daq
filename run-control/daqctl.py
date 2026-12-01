@@ -230,6 +230,7 @@ def main(argv=None):
             mzn_config = mznctl.load_config(args.mezzanines)
             found = mznctl.survey(lambda cmd: invoke(cmd, events), args.mzn_reader, {n: b['endpoint'] for n, b in boards.items()}, mzn_config)
             problems, warnings = mznctl.evaluate(found, mzn_config)
+            problems += mznctl.completeness(mzn_config, [n for n, b in boards.items() if b['role'] == 'hrtdc'])
             result['mezzanines'] = mznctl.record(found)
             for line in warnings:
                 result.setdefault('warnings', []).append(line)

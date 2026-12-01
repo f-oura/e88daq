@@ -33,12 +33,12 @@ def board_state(version=WOTOT, control=0x3):
 
 def write_files(d, config):
     d = pathlib.Path(d)
-    (d / 'setup.yaml').write_text('data_sources:\n  h30: {endpoint: 192.0.2.30}\n  h36: {endpoint: 192.0.2.36}\n')
+    (d / 'setup.yaml').write_text('data_sources:\n  h30: {endpoint: 192.0.2.30}\n  h36: {endpoint: 192.0.2.36}\noperational_control:\n  boards:\n    root: {role: root}\n    h30: {role: hrtdc}\n    h36: {role: hrtdc}\n')
     (d / 'mzn.yaml').write_text(config)
     return str(d / 'setup.yaml'), str(d / 'mzn.yaml')
 
 
-CONFIG = 'expected_version: 0x804d0209\nboards:\n  h30: {inversion: 1}\n  h36: {slots: [up]}\n'
+CONFIG = 'expected_version: 0x804d0209\nboards:\n  h30: {inversion: 1}\n  h36: {slots: [up], inversion: 0}\n'
 
 
 class ConfigTests(unittest.TestCase):
@@ -47,7 +47,7 @@ class ConfigTests(unittest.TestCase):
             _, cfg = write_files(d, CONFIG)
             c = m.load_config(cfg)
         self.assertEqual(c['boards']['h30'], {'up': {'inversion': 1}, 'low': {'inversion': 1}})
-        self.assertEqual(c['boards']['h36'], {'up': {'inversion': None}})
+        self.assertEqual(c['boards']['h36'], {'up': {'inversion': 0}})
         self.assertEqual(c['expected_version'], WOTOT)
 
     def test_bad_slot_and_value_rejected(self):
@@ -93,13 +93,13 @@ class ApplyTests(unittest.TestCase):
         self.assertEqual(rc, 0, report)
         self.assertEqual(state[('192.0.2.30', 'up')][m.CONTROL_ADDRESS], 0x6)
         self.assertEqual(state[('192.0.2.30', 'low')][m.CONTROL_ADDRESS], 0x7)
-        self.assertEqual(state[('192.0.2.36', 'up')][m.CONTROL_ADDRESS], 0x0)      # not configured: untouched
+        self.assertEqual(state[('192.0.2.36', 'up')][m.CONTROL_ADDRESS], 0x0)      # configured 0: read back, nothing to write
         self.assertEqual(len([c for c in fake.calls if c[0] == 'write']), 2)
-        self.assertEqual([w['read_back'] for w in report['written']], [0x6, 0x7])
+        self.assertEqual([w['read_back'] for w in report['written']], [0x6, 0x7, 0x0])      # every configured mezzanine, none left out
 
     def test_set_clears_bit2_and_skips_unchanged(self):
         state = {('192.0.2.30', 'up'): board_state(control=0x7), ('192.0.2.30', 'low'): board_state(control=0x1), ('192.0.2.36', 'up'): board_state()}
-        rc, report, fake = self.run_main('set', state, config='boards:\n  h30: {inversion: 0}\n', extra=['--yes'])
+        rc, report, fake = self.run_main('set', state, config='boards:\n  h30: {inversion: 0}\n  h36: {slots: [up], inversion: 0}\n', extra=['--yes'])
         self.assertEqual(rc, 0)
         self.assertEqual(state[('192.0.2.30', 'up')][m.CONTROL_ADDRESS], 0x3)
         self.assertEqual(len([c for c in fake.calls if c[0] == 'write']), 1)
@@ -116,6 +116,21 @@ class ApplyTests(unittest.TestCase):
         rc, report, fake = self.run_main('set', state, extra=['--yes'])
         self.assertEqual(rc, 2)
         self.assertFalse([c for c in fake.calls if c[0] == 'write'])
+
+    def test_set_refuses_an_incomplete_configuration_before_any_write(self):
+        state = {('192.0.2.30', 'up'): board_state(), ('192.0.2.30', 'low'): board_state(), ('192.0.2.36', 'up'): board_state()}
+        for config, word in (('boards:\n  h30: {inversion: 1}\n', 'h36: HR-TDC board'),
+                             ('boards:\n  h30: {inversion: 1}\n  h36: {slots: [up]}\n', 'h36/up: no inversion value')):
+            rc, report, fake = self.run_main('set', state, config=config, extra=['--yes'])
+            self.assertEqual(rc, 2)
+            self.assertIn(word, report['error'])
+            self.assertFalse(fake.calls)
+
+    def test_survey_reports_an_incomplete_configuration_without_failing(self):
+        state = {('192.0.2.30', 'up'): board_state(), ('192.0.2.30', 'low'): board_state()}
+        rc, report, fake = self.run_main('survey', state, config='boards:\n  h30: {inversion: 1}\n')
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(report['incomplete']), 1)
 
     def test_set_needs_confirmation(self):
         with self.assertRaises(SystemExit):
