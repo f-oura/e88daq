@@ -180,6 +180,28 @@ class WebctlTests(unittest.TestCase):
                 report=json.loads(pathlib.Path(d,'run','report.json').read_text())
                 self.assertEqual(bool(report.get('warnings')), warns)
                 self.assertEqual(any('no side-output filter' in str(c) for c in err.write.call_args_list), warns)
+    def mezzanine_run(self, action, control, extra=()):
+        row = lambda v: {'version': '0x804d0209', 'firmware': 'wotot', 'control': control, 'inversion': 1 if control & 4 else 0}
+        with tempfile.TemporaryDirectory() as d, patch.object(m,'inspect',return_value={'linked':True,'ready':True}), patch.object(m,'read',return_value=0), patch.object(m,'capture_with_receiver_output') as capture:
+            cfg=pathlib.Path(d,'mzn.yaml');cfg.write_text('boards:\n  hrtdc: {slots: [up], inversion: 1}\n')
+            found={'hrtdc':{'up':row(0)}}
+            with patch.object(m.mznctl,'survey',return_value=found):
+                opts=['--run-number','42','--data-dir',d,'--set-hbfstate','/h','--writer','/w','--prescale-filter','100'] if action=='run' else []
+                rc=m.main(SETUP+[action,'--reader','/r','--mezzanines',str(cfg),'--mzn-reader','/mr','--out',d+'/run']+opts+list(extra))
+            report=json.loads(pathlib.Path(d,'run','report.json').read_text())
+            return rc,report,capture
+    def test_run_refuses_a_mezzanine_that_differs_from_the_configuration(self):
+        rc,report,capture=self.mezzanine_run('run',0)
+        self.assertEqual(rc,2);capture.assert_not_called()
+        self.assertIn('polarity inversion is 0, configured 1',report['error'])
+    def test_status_reports_the_mezzanine_mismatch_without_failing(self):
+        rc,report,_=self.mezzanine_run('status',0)
+        self.assertEqual(rc,0)
+        self.assertEqual(report['mezzanines']['hrtdc']['up']['version'],'0x804d0209')
+        self.assertTrue(any('polarity inversion' in w for w in report['warnings']))
+    def test_mezzanine_options_go_together(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(m.main(SETUP+['status','--reader','/r','--mezzanines','/x','--out',d+'/run']),2)
     def test_one_side_filter_per_session(self):
         with tempfile.TemporaryDirectory() as d, patch.object(m,'inspect') as inspect, patch.object(m,'capture_with_receiver_output') as capture:
             rc=m.main(SETUP+['run','--reader','/r','--writer','/w','--set-hbfstate','/h','--run-number','42','--data-dir',d,'--out',d+'/run','--prescale-filter','100','--sc-filter-prescale','100','--e88-param','/p'])

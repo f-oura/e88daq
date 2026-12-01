@@ -255,7 +255,7 @@ def start(context, run_number, redis_port=None, comment=None):
             'tdc_type': src.get('tdc_type', UNBOUND),
             'firmware': f"0x{board['identity']:08x}" if isinstance(board.get('identity'), int) else UNBOUND,
             'link_ready': board.get('ready', UNBOUND),
-            'mezzanines': UNBOUND})  # bypass and ToT filter registers are not read back yet
+            'mezzanines': (preflight.get('mezzanines') or {}).get(src.get('key')) or UNBOUND})  # version and control register; bypass and ToT filter registers are not read back yet
     rec['daq']['max_hbf'] = context.get('max_hbf', UNBOUND)
     rec['daq']['mode'] = context.get('mode', UNBOUND)
     rec['daq']['software'] = context.get('software') or UNBOUND

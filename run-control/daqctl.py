@@ -21,6 +21,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'nestdaq/lib'))
 from run_storage import output_path
 import release_info
+sys.path.insert(0,str(ROOT/'amaneq'))
+import mznctl
 
 
 def invoke(command, events, timeout=10):
@@ -148,6 +150,8 @@ def main(argv=None):
     ap.add_argument('--no-file', action='store_true', help='timeframe run: write no run file (side-output filters are skipped; the online analyzer reads the data stream)')
     ap.add_argument('--allow-untagged', action='store_true', help='run: start although this checkout is not a clean tag (a test); recorded in the report and in the run list entries')
     ap.add_argument('--hul-trgctl', metavar='TRGCTL', help='run: path of hul/trigger/trgctl.py; reads the HUL trigger firmware version (read only) for the run list entries (needs HUL_TRIGGER_IP)')
+    ap.add_argument('--mezzanines', metavar='CONFIG', help='status/run: read version and control register of the HR-TDC mezzanines named in this file (read only); run refuses if a configured polarity inversion differs; needs --mzn-reader')
+    ap.add_argument('--mzn-reader', metavar='TOOL', help='amaneq-soft read_mzn_register, for --mezzanines')
     ap.add_argument('--hul-state', metavar='DIR', help='run: directory where trgctl.py --state-dir leaves last-register.json and last-nimio.json; the run list entries name the parameter files from it')
     args = ap.parse_args(argv)
     out = pathlib.Path(args.out).resolve()
@@ -180,6 +184,10 @@ def main(argv=None):
             raise ValueError('run-number/data-dir options apply to timeframe mode only')
         if args.webctl and (args.action != 'run' or args.builder != 'timeframe'):
             raise ValueError('--webctl applies to the timeframe run only')
+        if bool(args.mezzanines) != bool(args.mzn_reader):
+            raise ValueError('--mezzanines and --mzn-reader go together')
+        if args.mezzanines and args.action == 'prepare':
+            raise ValueError('--mezzanines applies to status and run only')
         if args.analyzer_http and (args.action != 'run' or args.builder != 'timeframe'):
             raise ValueError('--analyzer-http applies to the timeframe run only')
         if args.analyzer_http:
@@ -218,6 +226,19 @@ def main(argv=None):
             raise RuntimeError('Root HBF must be off before preparation/run')
         if not all(row['linked'] for row in result['boards'].values()):
             raise RuntimeError('one or more board links are down')
+        if args.mezzanines:
+            mzn_config = mznctl.load_config(args.mezzanines)
+            found = mznctl.survey(lambda cmd: invoke(cmd, events), args.mzn_reader, {n: b['endpoint'] for n, b in boards.items()}, mzn_config)
+            problems, warnings = mznctl.evaluate(found, mzn_config)
+            result['mezzanines'] = mznctl.record(found)
+            for line in warnings:
+                result.setdefault('warnings', []).append(line)
+                print('#W: ' + line, file=sys.stderr)
+            if problems and args.action == 'run':
+                raise RuntimeError('mezzanine settings differ from the configuration (run mznctl.py set first): ' + '; '.join(problems))
+            for line in problems:
+                result.setdefault('warnings', []).append(line)
+                print('#W: ' + line, file=sys.stderr)
         if args.action == 'prepare':
             for name, board in boards.items():
                 if board['role'] != 'hrtdc' or result['boards'][name]['ready']:
@@ -231,6 +252,8 @@ def main(argv=None):
         if args.action == 'run':
             preflight = {'time': time.time(), 'manifest_sha256': result['manifest_sha256'], 'boards': result['boards'], 'release': result['release'],
                          'roles': {name: board['role'] for name, board in boards.items()}}
+            if 'mezzanines' in result:
+                preflight['mezzanines'] = result['mezzanines']
             if args.hul_trgctl:
                 version_out = out / 'hul-version'
                 invoke([sys.executable, args.hul_trgctl, 'version', '--out', version_out], events, timeout=60)

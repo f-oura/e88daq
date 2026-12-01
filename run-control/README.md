@@ -19,6 +19,9 @@ run-control/daqctl.py run     --reader "$READER" --writer "$WRITER" --set-hbfsta
 `run` also takes `--allow-untagged` (a test; see Release check below), `--hul-trgctl hul/trigger/trgctl.py` (read the HUL firmware
 version for the run list; needs `HUL_TRIGGER_IP`, see `../config/hul-trigger.env.example`) and `--hul-state <dir>`
 (where `trgctl.py --state-dir` leaves the last parameter files written).
+`status` and `run` also take `--mezzanines <config> --mzn-reader <read_mzn_register>`: read the HR-TDC mezzanines' firmware version and control
+register (read only, see `../amaneq/README.md`). The readings go to the report and the run list entry; `run` refuses when a polarity inversion
+named in the configuration is not set, and warns when a firmware version is not the expected one.
 
 - The setup file is `config/local/setup.yaml` (template: `config/setup.yaml.example`); pass another one with `--manifest`.
   Every entry of `data_sources` needs a board entry of the same name under `operational_control.boards`, and exactly one board has the role `receiver`.

@@ -1,0 +1,14 @@
+# HR-TDC mezzanine settings for amaneq/mznctl.py and `daqctl.py --mezzanines`.
+# Copy to config/local/mezzanines.yaml (not tracked by Git).
+
+# Firmware version register (0xE010) of the mezzanines; another value gives a warning.
+# 0x804d0209: firmware without ToT ("wotot"), 0x804c0209: firmware with ToT.
+expected_version: 0x804d0209
+
+boards:                 # names are the data_sources of setup.yaml
+  hrtdc:
+    slots: [up, low]    # mezzanines to read; default [up, low]
+    inversion: 1        # polarity inversion (leading and trailing swapped) for all 32 channels of the mezzanine;
+                        # 0 or 1, or {up: 1, low: 0}; leave the key out to read without checking
+  hrtdc-last:
+    slots: [up]

@@ -36,6 +36,7 @@ class RunRecordTests(unittest.TestCase):
                                                               'param_copy': str(d / 'hul/register-copy.txt'), 'time_iso': '2026-11-30T10:00:05+0900'}))
         (d / 'preflight.json').write_text(json.dumps({'boards': {'receiver': {'identity': 0x1234abcd, 'ready': True},
                                                                   'hrtdc30': {'identity': 0x20, 'ready': True}},
+                                                      'mezzanines': {'hrtdc30': {'up': {'version': '0x804d0209', 'firmware': 'wotot', 'control': 7, 'inversion': 1}}},
                                                       'hul_trigger': {'version': '0x4c310201'}, 'roles': {'receiver': 'receiver', 'hrtdc30': 'hrtdc'}}))
         self.redis = FakeRedis()
         self.redis.data[b'run_info:run_number'] = b'123'; self.redis.data[b'run_info:run_comment'] = b'first run'
@@ -84,6 +85,12 @@ class RunRecordTests(unittest.TestCase):
         self.assertEqual(h['register_param']['file'], 'clock.txt')
         self.assertEqual(rec['daq']['side_filter']['prescale_at_start'], '10')
         self.assertEqual([p.name for p in (self.d / 'data/runlist').iterdir() if p.name.endswith('.tmp') or p.name.startswith('.')], [])
+
+    def test_mezzanine_readings_are_recorded_per_sampler(self):
+        runrecord.start(self.ctx, 123, redis_port=self.redis.port)
+        samplers = {x['service']: x for x in self.entry()['daq']['samplers']}
+        self.assertEqual(samplers['Hrtdc30STF']['mezzanines']['up'], {'version': '0x804d0209', 'firmware': 'wotot', 'control': 7, 'inversion': 1})
+        self.assertEqual(samplers['ReceiverSTF']['mezzanines'], runrecord.UNBOUND)
 
     def test_an_existing_entry_is_never_overwritten(self):
         runrecord.start(self.ctx, 123, redis_port=self.redis.port); before = runrecord.entry_path(self.d / 'data', 123).read_bytes()
