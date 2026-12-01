@@ -95,3 +95,8 @@ target_include_directories(test_scmrpc_pairs PRIVATE ${E88_ONLINE_ANALYZER_DIR}/
 target_link_libraries(test_scmrpc_pairs PRIVATE e88filter_core)
 target_compile_options(test_scmrpc_pairs PRIVATE ${WARN})
 add_test(NAME test_scmrpc_pairs COMMAND test_scmrpc_pairs WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+add_executable(test_wotot_words test/test_wotot_words.cc)
+target_include_directories(test_wotot_words PRIVATE ${E88_ONLINE_ANALYZER_DIR}/test)
+target_link_libraries(test_wotot_words PRIVATE e88filter_core)
+target_compile_options(test_wotot_words PRIVATE ${WARN})
+add_test(NAME test_wotot_words COMMAND test_wotot_words WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
