@@ -10,7 +10,7 @@ at a pinned commit. The FPGA firmware is not kept here.
 | `software/` | the programs built by `build-tools.sh` (`bin/Register`, `bin/NimIO`, `bin/Debug`, `bin/ReconfigFPGA`) and `build-info.json`; ignored by Git, since the board address is compiled in |
 | `build-tools.sh` | builds the programs from the submodule with the board address from the host configuration |
 | `trgctl.py` | checks a parameter file, writes it, verifies every read-back value, reads the firmware version |
-| `param/` | parameter files: `scor.txt`, `scor-clock10k.txt` (`scor.txt` plus the 10 kHz clock on Clock PS, gate always open), `clock1k.txt`, `clock.txt` (`clock1k.txt` with every trigger gate of Region 3 off) (register settings), `nimio.txt`, `nimio-clock10k.txt`, `nimio-clock1k.txt` (the 10 kHz or the 1 kHz clock on NIM OUT 1 and 2), `nimio-clock.txt` (1 kHz on NIM OUT 1, 10 kHz on NIM OUT 2 and 4, TRIG_PSOR_A on NIM OUT 3) (NIM outputs) |
+| `param/` | parameter files: `scor.txt`, `scor-clock10k.txt` (`scor.txt` plus the 10 kHz clock on Clock PS, gate always open), `clock1k.txt`, `clock.txt` (`clock1k.txt` with every trigger gate of Region 3 off), `scor-mrpcor.txt` (`scor.txt` with BAC OR in the beam coincidence and the gates of Region 3 and 4 set to 3, which passes without spill gates), `scor-mtx.txt` (`scor-mrpcor.txt` with Mtx2D-1 in the Region 2A scat coincidence) (register settings), `nimio.txt`, `nimio-clock10k.txt`, `nimio-clock1k.txt` (the 10 kHz or the 1 kHz clock on NIM OUT 1 and 2), `nimio-clock.txt` (1 kHz on NIM OUT 1, 10 kHz on NIM OUT 2 and 4, TRIG_PSOR_A on NIM OUT 3) (NIM outputs) |
 
 ## Build
 
