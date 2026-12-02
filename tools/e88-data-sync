@@ -116,6 +116,11 @@ for src in "${SOURCES[@]}"; do
     n=$(wc -l <"$list")
     if ((n == 0)); then say "$name: no file older than ${MIN_AGE} min${ONLY[*]:+ matching ${ONLY[*]}}"; continue; fi
     say "$name: $n files older than ${MIN_AGE} min${ONLY[*]:+ matching ${ONLY[*]}}"
+    # Make the destination directory before the processes start: several rsync processes would otherwise race to create it.
+    if ((!DRY)); then
+        if [[ $DEST == *:* ]]; then "${RSH[@]}" "${DEST%%:*}" mkdir -p "'${DEST#*:}/$name'" </dev/null || { say "#W: cannot create $DEST/$name"; rc=1; continue; }
+        else mkdir -p "$DEST/$name"; fi
+    fi
     split -n "l/$JOBS" -d "$list" "$TMP/$name.chunk."
     pids=()
     for chunk in "$TMP/$name".chunk.*; do
