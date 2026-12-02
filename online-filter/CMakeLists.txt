@@ -41,6 +41,11 @@ target_link_libraries(e88-prescale-filter PRIVATE e88filter_core)
 target_compile_options(e88-prescale-filter PRIVATE ${WARN})
 install(TARGETS e88-prescale-filter RUNTIME DESTINATION bin)
 
+# Analysis helper: distributions of SC and MRPC pairs in a FileSink file (not installed).
+add_executable(e88-sc-mrpc-scan apps/e88-sc-mrpc-scan.cc)
+target_link_libraries(e88-sc-mrpc-scan PRIVATE e88filter_core)
+target_compile_options(e88-sc-mrpc-scan PRIVATE ${WARN})
+
 # FairMQ device (built when FairMQ is found, e.g. with CMAKE_PREFIX_PATH=<nestdaq prefix>).
 set(E88_FILTER_BUILD_DEVICES "AUTO" CACHE STRING "Build the FairMQ device: AUTO, ON or OFF")
 set(_need_fairmq OFF)

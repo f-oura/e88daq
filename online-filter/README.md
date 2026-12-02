@@ -116,6 +116,23 @@ build/online-filter/bin/e88-sc-filter --kind trigger --input run000123.dat --out
   (with `prescale` when the TF was also prescaled). The summary adds `trigger_channels`, `trigger_segments`, `trigger_pass` and
   `trigger_leading_edges`.
 
+## SC-MRPC time distributions (`e88-sc-mrpc-scan`)
+
+An analysis helper, built with the other tools but not installed. It reads a FileSink file (a raw run file or the output of a filter) and
+forms an SC pair and an MRPC pair from the two sides of each counter as the filters do (each side-0 leading edge takes the nearest unused
+side-1 edge within the pair window; the pair time is the mean of the two edges). Within every time frame it then takes each SC pair with
+each MRPC pair within the range and histograms `t(MRPC pair) - t(SC pair)`. A time-correlated signal shows as a peak on a flat chance
+background; the sidebands give the background. No time-walk, offset or position correction is applied.
+
+```
+build/online-filter/bin/e88-sc-mrpc-scan --input run000123.dat --param /path/to/index.txt --output scan123
+```
+
+Options: `--sc-pair-ns`, `--mrpc-pair-ns` (default 50), `--range-ns` (default 200), `--bin-ns` (default 2), `--tdc-lsb-ns`, `--b2tt-type`
+(default 43), `--max-frames`. Output files: `<prefix>.dt.csv` (0.5 ns bins), `<prefix>.cube.u32` (little-endian uint32, dt bin slowest, then SC
+counter, then MRPC counter), `<prefix>.tot.csv` (side sum of the SC raw ToT against the dt bin) and `<prefix>.json` (the axes and counters).
+It reads the file only and handles about 700 time frames per second per process.
+
 ## In the DAQ chain (`e88-sc-filter-device`)
 
 The FairMQ device makes the same decision (`core/ScFilterRun`, `--kind sc` by default, `--kind sc-mrpc`, `--kind sc-mrpc-pairs`, `--kind trigger` or `--kind prescale`; `--mrpc-window`, `--sc-mrpc-window` and `--trigger-segments` as above) on time frames
