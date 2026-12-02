@@ -93,7 +93,7 @@ TMP=$(mktemp -d "${TMPDIR:-/tmp}/e88-data-sync.XXXXXX"); trap 'rm -rf "$TMP"' EX
 mkdir "$TMP/out"
 
 RSH=(ssh -o BatchMode=yes -o ConnectTimeout=20 $SSH_OPTS)
-RSYNC=(rsync -rt --partial --no-owner --no-group --no-perms --chmod=Dug+rwx,Fug+rw,o+r --itemize-changes --stats -e "${RSH[*]}")
+RSYNC=(rsync -rtp --partial --no-owner --no-group --chmod=Dug+rwx,Fug+rw,o+r --itemize-changes --stats -e "${RSH[*]}")
 for p in "${EXCLUDES[@]}"; do RSYNC+=(--exclude "$p"); done
 ((DRY)) && RSYNC+=(--dry-run)
 
