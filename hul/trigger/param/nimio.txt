@@ -1,7 +1,8 @@
 IOM::NIMOUT1  1
 IOM::NIMOUT2  2
-IOM::NIMOUT3  3
-IOM::NIMOUT4  114
+IOM::NIMOUT3  12
+IOM::NIMOUT4  6
+# IOM::NIMOUT4  123 ## fixed because this nimout is also used as e88 trigger 
 # IOM::NIMOUT1  1 
 # IOM::NIMOUT2  2
 # IOM::NIMOUT3  121

@@ -1,7 +1,7 @@
-IOM::NIMOUT1  121
-IOM::NIMOUT2  120
-IOM::NIMOUT3  114
-IOM::NIMOUT4  120
+IOM::NIMOUT1  1
+IOM::NIMOUT2  2
+IOM::NIMOUT3  141
+IOM::NIMOUT4  123
 
 			##########################################
 			##	0	BH1_RGN2A		##
