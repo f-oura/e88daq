@@ -109,7 +109,7 @@ class PrepareTests(unittest.TestCase):
 class ControllerApiTests(unittest.TestCase):
     def session(self, d, no_file=False, with_settings=True):
         env = {'SESSION_OUT_BASE': f'{d}/out', 'SESSION_DATA_DIR': f'{d}/data', 'SESSION_WEBCTL': '127.0.0.1:1',
-               'SESSION_COMMAND': 'sleep 30'}
+               'SESSION_COMMAND': 'sleep 30 # {filter_settings}'}
         pathlib.Path(f'{d}/data').mkdir()
         s = m.Sessions(env, None)
         with patch.object(m, 'busy_processes', return_value=[]), patch.object(m, 'listening', return_value=False):
@@ -336,6 +336,60 @@ class AutoRefreshTests(unittest.TestCase):
                 self.assertIn('now propose 6', str(e.exception))
                 s.start(9, proposed=5)  # a number typed by hand is the operator's decision
             s.proc.kill(); s.proc.wait()
+
+
+class InheritedFilterSettingsTests(unittest.TestCase):
+    T = 'exec python3 daqctl.py run --run-number {run_number} --out {out}'
+
+    def test_command_appends_the_settings(self):
+        c = m.session_command(self.T, 5, '/o', filter_settings='sc-mrpc:50')
+        self.assertTrue(c.endswith(' --initial-filter-settings sc-mrpc:50'))
+        self.assertNotIn('--no-file', c)
+
+    def test_command_placeholder(self):
+        t = 'daqctl.py {filter_settings} {no_file} --out {out}'
+        self.assertEqual(m.session_command(t, 5, '/o', filter_settings='off:1'), 'daqctl.py --initial-filter-settings off:1  --out /o')
+        self.assertEqual(m.session_command(t, 5, '/o'), 'daqctl.py   --out /o')
+
+    def test_no_file_session_gets_no_settings(self):
+        self.assertNotIn('initial-filter', m.session_command(self.T, 5, '/o', no_file=True, filter_settings='sc:10'))
+
+    def test_previous_settings_of_the_latest_session(self):
+        with tempfile.TemporaryDirectory() as d:
+            s = NextRunNumberTests.sessions(d)
+            self.assertIsNone(s.previous_filter_settings())
+            self.assertIn('as given by the session command', m.render(s))
+            for name, rows in (('a', [{'time': 1, 'kind': 'sc', 'prescale': 100}]),
+                               ('b', [{'time': 5, 'kind': 'scmrpc', 'prescale': 20}])):  # the first name of sc-mrpc
+                pathlib.Path(d, 'out', name).mkdir(parents=True)
+                pathlib.Path(d, 'out', name, 'run-settings.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in rows))
+            self.assertEqual(s.previous_filter_settings(), 'sc-mrpc:20')
+            self.assertIn('<code>sc-mrpc</code>, prescale <code>20</code>', m.render(s))
+
+    def test_invalid_record_is_ignored_and_off_is_flagged(self):
+        with tempfile.TemporaryDirectory() as d:
+            s = NextRunNumberTests.sessions(d)
+            pathlib.Path(d, 'out', 'a').mkdir(parents=True)
+            pathlib.Path(d, 'out', 'a', 'run-settings.jsonl').write_text(json.dumps({'time': 1, 'kind': 'bogus', 'prescale': 3}) + '\n')
+            self.assertIsNone(s.previous_filter_settings())
+            pathlib.Path(d, 'out', 'a', 'run-settings.jsonl').write_text(json.dumps({'time': 2, 'kind': 'off', 'prescale': 1}) + '\n')
+            self.assertEqual(s.previous_filter_settings(), 'off:1')
+            self.assertIn('The filter is off', m.render(s))
+
+    def test_start_records_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            s = NextRunNumberTests.sessions(d)
+            s.env['SESSION_COMMAND'] = 'sleep 30 # {filter_settings}'
+            pathlib.Path(d, 'out', 'a').mkdir(parents=True)
+            pathlib.Path(d, 'out', 'a', 'run-settings.jsonl').write_text(json.dumps({'time': 1, 'kind': 'prescale', 'prescale': 7}) + '\n')
+            with patch.object(m, 'busy_processes', return_value=[]), patch.object(m, 'listening', return_value=False):
+                s.start(3)
+            try:
+                info = json.loads(s.current.read_text())
+                self.assertEqual(info['filter_settings'], 'prescale:7')
+                self.assertIn('--initial-filter-settings prescale:7', info['command'])
+            finally:
+                s.proc.kill(); s.proc.wait()
 
 
 if __name__ == '__main__':

@@ -159,6 +159,7 @@ def main():
     p.add_argument('--filter-kind',choices=['sc','sc-mrpc','sc-mrpc-pairs','trigger'],default='sc',help='kind of the filter given by --sc-filter-prescale at the start (the session page can change it between runs); the output files are named after it unless it is sc')
     p.add_argument('--filter-workers',type=int,default=1,metavar='N',help='run N filter devices side by side on the dqm output, each with its own output files (_w1 ... _wN) and its own unbiased prescale; one filter handles about 0.3 GB/s of the sc-mrpc kinds')
     p.add_argument('--filter-without-file',action='store_true',help='with --no-file keep the side-output filter (its files are then the only output of the run); the dqm output is not available to a monitor then')
+    p.add_argument('--initial-filter-settings',metavar='KIND:N',help='kind and prescale factor written to run-settings.txt at the start (the settings of the previous session); the device starts as given by --sc-filter-prescale or --prescale-filter, and reads this file at every RUN. Ignored, with a warning, when the session has no filter or the kind needs parameters (--e88-param) that are not given')
     p.add_argument('--prescale-filter',type=int,metavar='N',help='run the plain prescale filter on the dqm output: keep 1 of N time frames (N >= 1), run<NNNNNN>_ps.dat')
     p.add_argument('--sc-filter-exe',type=Path,default=ROOT/'build/online-filter/bin/e88-sc-filter-device',help='filter device executable (both kinds)')
     p.add_argument('--analyzer-http',metavar='ADDR:PORT',help='run the online analyzer on the run file and serve its histograms here (for example 127.0.0.1:18090); uses --e88-param when given')
@@ -354,7 +355,9 @@ def main():
         if not a.no_file:launch('FileSink',command('FileSink',a.prefix/'bin/FileSink',['--in-chan-name','in','--prefix',data_file.parent,'--run-number-format','run{:06d}','--run_number',str(a.run_number),'--ext','.dat','--openmode','create','--discard','false','--multipart','false']))
         if sc_filter:
             settings_file=a.output/'run-settings.txt'
-            run_settings.write(settings_file,kind,factor)
+            first_kind,first_factor,initial_note=run_settings.starting_settings(kind,factor,a.initial_filter_settings,bool(a.e88_param and a.e88_param.is_file()))
+            if initial_note:print('#W: '+initial_note,file=sys.stderr,flush=True)
+            run_settings.write(settings_file,first_kind,first_factor)
             for (fname,sname),sfx in zip(fnames,suffixes):
                 launch(sname,command(sname,a.prefix/'bin/FileSink',['--in-chan-name','in','--prefix',data_file.parent,'--run-number-format','run{:06d}_'+sfx,'--run_number',str(a.run_number),'--ext','.dat','--openmode','create','--discard','false','--multipart','false']))
                 args=['--in-chan-name','in','--out-chan-name','out','--run_number',str(a.run_number),'--marks-dir',data_file.parent,'--kind',kind,'--prescale',str(factor),
@@ -362,7 +365,7 @@ def main():
                 # The parameters are given to the plain prescale too when known, so that a run can switch to the SC filter.
                 if a.e88_param:args+=['--e88-param',a.e88_param.resolve()]
                 launch(fname,command(fname,a.sc_filter_exe.resolve(),args))
-            report['side_filter']={'kind':kind,'prescale':factor,'workers':a.filter_workers,'suffixes':suffixes,'e88_param':str(a.e88_param.resolve()) if a.e88_param else None,'executable':str(a.sc_filter_exe.resolve()),'run_settings':str(settings_file)}
+            report['side_filter']={'kind':kind,'prescale':factor,'workers':a.filter_workers,'suffixes':suffixes,'e88_param':str(a.e88_param.resolve()) if a.e88_param else None,'executable':str(a.sc_filter_exe.resolve()),'run_settings':str(settings_file),'initial_settings':{'kind':first_kind,'prescale':first_factor,'inherited':bool(a.initial_filter_settings) and not initial_note,'note':initial_note}}
         if monitor:
             margs=['--in-chan-name','in','--http',f'http:{a.analyzer_http}','--monitor-run-number',str(a.run_number),'--expect-fem',','.join(str(setup['data_sources'][role]['endpoint']) for role in roles.values())]
             if a.e88_param:margs+=['--e88-param',a.e88_param.resolve()]

@@ -25,6 +25,32 @@ def check(kind, prescale):
         raise ValueError('prescale must be an integer from 1 to 1000000000')
 
 
+def parse_initial(text):
+    """(kind, prescale) of 'KIND:N' (the settings a session starts with); ValueError when it is not valid."""
+    kind, sep, number = text.partition(':')
+    if not sep or not number.isdigit() or (len(number) > 1 and number[0] == '0'):
+        raise ValueError(f'filter settings must be KIND:N, got {text!r}')
+    kind = canonical(kind)
+    check(kind, int(number))
+    return kind, int(number)
+
+
+def starting_settings(kind, prescale, wanted, have_parameters):
+    """(kind, prescale, note) written to the settings file at the start of a session.
+
+    The given kind and prescale are used unless 'wanted' (KIND:N, the settings of the previous session) is valid and can
+    run here: the kinds that read the detector parameters need have_parameters. 'note' tells why wanted was ignored."""
+    if not wanted:
+        return kind, prescale, None
+    try:
+        want_kind, want_prescale = parse_initial(wanted)
+    except ValueError as exc:
+        return kind, prescale, f'initial filter settings ignored: {exc}'
+    if want_kind not in ('off', 'prescale') and not have_parameters:
+        return kind, prescale, f'initial filter settings {wanted} ignored: kind {want_kind} needs --e88-param'
+    return want_kind, want_prescale, None
+
+
 def write(path, kind, prescale):
     kind = canonical(kind)
     check(kind, prescale)

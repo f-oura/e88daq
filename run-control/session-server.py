@@ -112,12 +112,18 @@ def listening(hostport):
         return False
 
 
-def session_command(template, run_number, out, no_file=False):
+def session_command(template, run_number, out, no_file=False, filter_settings=None):
+    """{run_number}, {out}, {no_file} and {filter_settings} are filled in. Without the placeholders, --no-file and
+    --initial-filter-settings (the filter settings of the previous session, 'KIND:N') are appended."""
     command = template.replace('{run_number}', str(run_number)).replace('{out}', shlex.quote(str(out)))
-    flag = '--no-file' if no_file else ''
-    if '{no_file}' in command:
-        return command.replace('{no_file}', flag)
-    return command + (' ' + flag if flag else '')
+    flags = {'{no_file}': '--no-file' if no_file else '',
+             '{filter_settings}': f'--initial-filter-settings {shlex.quote(filter_settings)}' if filter_settings and not no_file else ''}
+    for placeholder, flag in flags.items():
+        if placeholder in command:
+            command = command.replace(placeholder, flag)
+        elif flag:
+            command += ' ' + flag
+    return command
 
 
 class Sessions:
@@ -237,6 +243,18 @@ class Sessions:
                                 bool(p.get('running')), p.get('pid'), p.get('ended')])
         return {'signature': signature, 'next_run_number': self.next_run_number()}
 
+    def previous_filter_settings(self):
+        """The filter settings last set from the page in any session, as 'KIND:N', or None when none was set (or the
+        record is not valid): the settings a new session starts with."""
+        latest = latest_entry(self.base, 'run-settings.jsonl')
+        if not latest:
+            return None
+        try:
+            kind, prescale = run_settings.parse_initial(f"{latest.get('kind')}:{latest.get('prescale')}")
+        except ValueError:
+            return None
+        return f'{kind}:{prescale}'
+
     def start(self, run_number, no_file=False, proposed=None):
         with self.lock:
             if proposed is not None and run_number == proposed and self.next_run_number() != proposed:
@@ -256,12 +274,14 @@ class Sessions:
             if busy:
                 raise ValueError('other DAQ or board processes are running: ' + '; '.join(busy))
             out = self.base / time.strftime(f'%Y%m%d-%H%M%S-run{run_number:06d}')
-            command = session_command(self.env['SESSION_COMMAND'], run_number, out, no_file)
+            settings = self.previous_filter_settings()
+            command = session_command(self.env['SESSION_COMMAND'], run_number, out, no_file, settings)
             log = open(self.base / f'{out.name}.log', 'w')
             self.proc = subprocess.Popen(['bash', '-c', command], cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
                                          start_new_session=True, env={**os.environ, **self.env})
             info = {'pid': self.proc.pid, 'run_number': run_number, 'out': str(out), 'log': log.name,
-                    'command': command, 'started': time.time(), 'ended': None, 'no_file': no_file}
+                    'command': command, 'started': time.time(), 'ended': None, 'no_file': no_file,
+                    'filter_settings': None if no_file else settings}
             self.current.write_text(json.dumps(info))
             threading.Thread(target=self._watch, args=(self.proc, log, self.current), daemon=True).start()
             with open(self.base / 'sessions.jsonl', 'a') as f:
@@ -470,10 +490,19 @@ def render_page(sessions, message=''):
 <span class="muted">Initializes the HR-TDC boards that are not READY (needed after a power cycle or when a session
 says "prepare required"). Boards that are READY are not touched.</span>{done}</form>''')
         proposed = sessions.next_run_number()
+        previous = sessions.previous_filter_settings()
+        if previous:
+            kind, _, factor = previous.partition(':')
+            off = ' <b class="bad">The filter is off: no side-output file is written.</b>' if kind == 'off' else ''
+            settings_note = (f'<p class="muted">The side-output filter starts with the settings of the previous session: '
+                             f'<code>{esc(kind)}</code>, prescale <code>{esc(factor)}</code>. Change them in the controller.{off}</p>')
+        else:
+            settings_note = '<p class="muted">The side-output filter starts as given by the session command.</p>'
         parts.append(f'''<form class="box" method="post" action="start">
 <label>Run number <input type="number" id="run_number" name="run_number" min="1" max="999999" required value="{proposed}"></label>
 <input type="hidden" id="proposed" name="proposed" value="{proposed}"> <span id="run-hint" class="muted"></span>
 <p><label><input type="checkbox" name="no_file" value="1"> Do not write data files (the online analyzer reads the data stream; no side-output filters)</label></p>
+{settings_note}
 <button type="submit">Start session</button></form>''')
     return PAGE.format(refresh=refresh, body='\n'.join(parts))
 

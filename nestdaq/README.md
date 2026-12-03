@@ -60,7 +60,8 @@ Normally these are started by `run-control/daqctl.py`, not by hand.
     sends to the side output only when the filter can take the time frame. The summaries are copied into the chain report.
     `--prescale-filter N` runs the plain prescale (1 of N time frames, content not read, no parameters) the same way and writes
     `runXXXXXX_ps.dat`. One side-output filter per session. Its kind (`sc`, `sc-mrpc`, `sc-mrpc-pairs`, `trigger`, `prescale`, `off`) and N can be changed between runs:
-    the filter reads `run-settings.txt` in the output directory at every RUN (written at the start, replaced by the session page),
+    the filter reads `run-settings.txt` in the output directory at every RUN (written at the start, replaced by the session page;
+    `--initial-filter-settings KIND:N` makes the start value the settings of the previous session instead of the filter options),
     the file names keep the suffix of the session, and the summary of each run records the kind and N used.
   - `--webctl ADDR:PORT` starts `daq-webctl` (the NestDAQ web controller) at that address and leaves the state transitions,
     RUN, STOP, the run number, and END to the browser (`http://ADDR:PORT/daq-webctl.html`). The page is `webctl/daq-webctl.html` of this

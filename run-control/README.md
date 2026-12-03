@@ -67,6 +67,14 @@ named in the configuration is not set, and warns when a firmware version is not 
   number to propose). When a session or a prepare starts, becomes ready, or ends, the page is reloaded. The proposed run number is updated
   while the operator has not edited the field; a hand-edited number is never overwritten (a hint shows the latest proposal). A start that
   accepted a proposal which is no longer the latest is refused, so a page left open cannot start a run with a number that was used meanwhile.
+- A new session starts the side-output filter with the settings last set from the page in any session (kind and prescale factor,
+  from `run-settings.jsonl` of the session directories), not with the values of the session command. The start form shows them
+  and warns when the filter is off. The server appends `--initial-filter-settings KIND:N` to the session command (or fills
+  `{filter_settings}` where the template has it), except for a session without data files. The launcher writes it to the settings
+  file the filter device reads at every RUN; the device itself still starts as `--sc-filter-prescale` or `--prescale-filter` says, and
+  the output file names follow that start. Settings the session cannot run (a kind that needs `--e88-param` when none is given, or a
+  malformed record) are ignored with a warning, and the session command's values are used. When nothing was set from the page yet,
+  the session command's values are used.
 - The run number is given explicitly; the page proposes the latest used run number plus one. A run counts as used whether or not it saved a data file: the run files, the run list entries and the post-run records of the session directories are all searched, and a session that was started but never ran uses no number. The data file is `runXXXXXX.dat` (six digits) in the storage directory, and an existing file is never overwritten.
 - `<new-dir>` must not exist. `report.json` there records the result, every command, and every response.
 - Any unexpected response stops the action. Nothing is retried, reset, or repaired automatically.

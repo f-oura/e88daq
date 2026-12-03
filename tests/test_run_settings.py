@@ -26,6 +26,24 @@ class RunSettingsTests(unittest.TestCase):
             self.assertEqual(m.read(p)['kind'], 'off')
             self.assertEqual(sorted(x.name for x in Path(d).iterdir()), ['run-settings.txt'])  # no temporary left
 
+    def test_parse_initial(self):
+        self.assertEqual(m.parse_initial('sc-mrpc:50'), ('sc-mrpc', 50))
+        self.assertEqual(m.parse_initial('scmrpc:5'), ('sc-mrpc', 5))  # the first name
+        self.assertEqual(m.parse_initial('off:1'), ('off', 1))
+        for bad in ('sc', 'sc:', 'sc:0', 'sc:010', 'sc:-1', 'sc:x', 'bogus:3', ':3', 'sc:1000000001'):
+            with self.assertRaises(ValueError, msg=bad):
+                m.parse_initial(bad)
+
+    def test_starting_settings(self):
+        self.assertEqual(m.starting_settings('sc', 100, None, True), ('sc', 100, None))
+        self.assertEqual(m.starting_settings('sc', 100, 'sc-mrpc:50', True), ('sc-mrpc', 50, None))
+        self.assertEqual(m.starting_settings('prescale', 100, 'off:1', False), ('off', 1, None))
+        self.assertEqual(m.starting_settings('prescale', 100, 'prescale:20', False), ('prescale', 20, None))
+        kind, prescale, note = m.starting_settings('prescale', 100, 'sc:50', False)  # needs the parameters
+        self.assertEqual((kind, prescale), ('prescale', 100)); self.assertIn('needs --e88-param', note)
+        kind, prescale, note = m.starting_settings('sc', 100, 'garbage', True)
+        self.assertEqual((kind, prescale), ('sc', 100)); self.assertIn('ignored', note)
+
     def test_rejected_values(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / 'run-settings.txt'

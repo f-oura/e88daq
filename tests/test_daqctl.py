@@ -239,6 +239,14 @@ class WebctlTests(unittest.TestCase):
     def test_filter_options_passed_to_timeframe_chain(self):
         cmd=self.run_with(['--webctl','127.0.0.1:8080','--no-file','--filter-without-file','--sc-filter-prescale','3000','--e88-param','/p/index.txt','--filter-kind','sc-mrpc-pairs','--filter-workers','6'])
         self.assertEqual(cmd[cmd.index('--filter-kind')+1],'sc-mrpc-pairs');self.assertEqual(cmd[cmd.index('--filter-workers')+1],'6');self.assertIn('--filter-without-file',cmd)
+    def test_initial_filter_settings_passed_to_timeframe_chain(self):
+        cmd=self.run_with(['--webctl','127.0.0.1:8080','--sc-filter-prescale','100','--e88-param','/p/index.txt','--initial-filter-settings','sc-mrpc:50'])
+        self.assertEqual(cmd[cmd.index('--initial-filter-settings')+1],'sc-mrpc:50')
+        self.assertNotIn('--initial-filter-settings',self.run_with(['--webctl','127.0.0.1:8080','--prescale-filter','100']))
+    def test_initial_filter_settings_rejected_outside_timeframe_run(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(m,'inspect') as inspect:
+            rc=m.main(SETUP+['run','--reader','/r','--writer','/w','--set-hbfstate','/h','--out',d+'/run','--builder','separate-stf','--initial-filter-settings','off:1'])
+            self.assertEqual(rc,2);inspect.assert_not_called()
     def test_filter_options_rejected_outside_timeframe_run(self):
         with tempfile.TemporaryDirectory() as d, patch.object(m,'inspect') as inspect:
             rc=m.main(SETUP+['run','--reader','/r','--writer','/w','--set-hbfstate','/h','--out',d+'/run','--builder','separate-stf','--filter-workers','4'])
