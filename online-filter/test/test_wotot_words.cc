@@ -117,6 +117,27 @@ int main() {
     CHECK_EQ(o.pruned.trailingKept, std::uint64_t{2});
     CHECK_EQ(o.pruned.trailingDropped, std::uint64_t{1});
   }
+  // 5. The order of the words of the firmware: the leading edges of a channel, then its trailing edges (not in time order).
+  //    Ch 2 has two pulses, the first in a pair with ch 3 (kept), the second alone (dropped): each trailing edge goes with the
+  //    leading edge before it in time, not with the last leading word of the channel.
+  {
+    const auto o = Run(f, {L(2, 1000), L(2, 5000), L(3, 1010), Tr(2, 1030), Tr(2, 5020), Tr(3, 1040)});
+    CHECK_EQ(o.pruned.leadingKept, std::uint64_t{2});
+    CHECK_EQ(o.pruned.leadingDropped, std::uint64_t{1});
+    CHECK_EQ(o.pruned.trailingKept, std::uint64_t{2});
+    CHECK_EQ(o.pruned.trailingDropped, std::uint64_t{1});
+    CHECK_EQ(o.kept.size(), std::size_t{4});
+    // Many pulses of one channel, all in pairs with the other side: every trailing edge is kept.
+    std::vector<std::uint64_t> w;
+    for (int i = 0; i < 20; ++i) w.push_back(L(2, 1000 + 200 * i));
+    for (int i = 0; i < 20; ++i) w.push_back(L(3, 1010 + 200 * i));
+    for (int i = 0; i < 20; ++i) w.push_back(Tr(2, 1030 + 200 * i));
+    for (int i = 0; i < 20; ++i) w.push_back(Tr(3, 1040 + 200 * i));
+    const auto m = Run(f, w);
+    CHECK_EQ(m.pruned.leadingKept, std::uint64_t{40});
+    CHECK_EQ(m.pruned.trailingKept, std::uint64_t{40});
+    CHECK_EQ(m.pruned.trailingDropped, std::uint64_t{0});
+  }
   std::printf("test_wotot_words: OK\n");
   return 0;
 }

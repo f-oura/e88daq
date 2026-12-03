@@ -56,9 +56,11 @@ class ScMrpcFilter {
   // Writes a copy of the time frame `tf` (parsed from `data`) into `out` without the SC and MRPC hits that formed no
   // two-ended pair, with the pairs made as in Judge (windows of the configuration, whatever the SC-MRPC coincidence).
   // A leading edge of a counter side that is in no pair is dropped, and with it the trailing edge of the same channel
-  // that follows it; a trailing edge with no leading edge before it in the time frame is dropped. Words of the other
-  // channels, the delimiters and the headers (with their lengths) are kept; the sizes written by the board in the
-  // second delimiter are not changed.
+  // that belongs to it. The words of a frame are not in time order (the leading edges of a channel come first, then its
+  // trailing edges), so the edges of a channel are put in time order and a trailing edge goes with the latest leading
+  // edge before it that has none yet. A trailing edge with no leading edge before it in the time frame is dropped.
+  // Words of the other channels, the delimiters and the headers (with their lengths) are kept; the sizes written by the
+  // board in the second delimiter are not changed.
   void Prune(const nda::format::TimeFrameView& tf, const std::uint8_t* data, std::vector<std::uint8_t>& out,
              ScMrpcPruneResult& result);
 

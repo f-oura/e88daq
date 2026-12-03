@@ -239,35 +239,69 @@ void ScMrpcFilter::Prune(const nda::format::TimeFrameView& tf, const std::uint8_
     if (a.empty() || b.empty()) continue;
     KeepPairs(a, b, fCounterGroup[c] == 0 ? fConfig.scPairNs : fConfig.mrpcPairNs, fKeep);
   }
-  // 2. Trailing edges of the SC and MRPC channels follow their leading edge. State per channel: the last leading edge of
-  // the channel was kept and its trailing edge has not come yet.
+  // 2. Trailing edges of the SC and MRPC channels follow their leading edge. The words of a heartbeat frame are not in time
+  // order (the board sends the leading edges of a frame first and the trailing edges after them), so the edges of a
+  // channel are put in time order first. A trailing edge belongs to the latest leading edge of its channel before it that
+  // has no trailing edge yet and is kept when that leading edge is kept; a trailing edge with no such leading edge in the
+  // time frame is dropped. Edges of a heartbeat frame without a heartbeat word cannot be placed in time and are kept.
   base = 0;
+  struct Edge {
+    double time;
+    std::size_t word;
+    bool leading;
+  };
   for (const auto& stf : tf.subFrames) {
     const auto kind = nda::format::KindOfFemType(stf.header->femType);
     const std::uint32_t fem = stf.header->femId;
-    std::unordered_map<std::uint64_t, char> open;
+    std::unordered_map<std::uint64_t, std::vector<Edge>> edges;
     for (const auto& hbf : stf.frames) {
       std::size_t i = 0;
       if (kind == nda::format::TdcKind::kHighResolution) {
-        fWords.ForEach(hbf, [&](std::uint64_t w, nda::format::WordRole role, std::size_t) {
-          const std::size_t at = base + i++;
-          const auto head = nda::format::HeadOf(w);
-          if (role != nda::format::WordRole::kWord || (head != nda::format::kLeading && head != nda::format::kTrailing)) return;
-          const auto hit = nda::format::DecodeTdc(w, kind);
-          const auto addr = nda::e88::ChannelMap::Address(fem, static_cast<int>(hit.channel));
-          if (fChannels.find(addr) == fChannels.end()) return;
-          if (head == nda::format::kLeading) {
-            open[addr] = fKeep[at];
-            ++(fKeep[at] ? result.leadingKept : result.leadingDropped);
-          } else {
-            char& o = open[addr];
-            fKeep[at] = o;
-            o = 0;
-            ++(fKeep[at] ? result.trailingKept : result.trailingDropped);
+        bool haveFrame = false;
+        std::uint32_t frame = 0;
+        for (std::size_t k = hbf.nWords; k-- > 0;) {
+          if (nda::format::HeadOf(hbf.words[k]) == nda::format::kHeartbeat1) {
+            frame = nda::format::DecodeHeartbeat1(hbf.words[k]).frameNumber;
+            haveFrame = true;
+            break;
           }
-        });
+        }
+        if (haveFrame) {
+          const double frameStart = static_cast<double>(SignedFrameDiff(frame, tfFrame)) * kFrameNs;
+          fWords.ForEach(hbf, [&](std::uint64_t w, nda::format::WordRole role, std::size_t) {
+            const std::size_t at = base + i++;
+            const auto head = nda::format::HeadOf(w);
+            if (role != nda::format::WordRole::kWord || (head != nda::format::kLeading && head != nda::format::kTrailing)) return;
+            const auto hit = nda::format::DecodeTdc(w, kind);
+            const auto addr = nda::e88::ChannelMap::Address(fem, static_cast<int>(hit.channel));
+            if (fChannels.find(addr) == fChannels.end()) return;
+            edges[addr].push_back(Edge{frameStart + hit.tdc * fConfig.tdcLsbNs, at, head == nda::format::kLeading});
+          });
+        }
       }
       base += hbf.nWords;
+    }
+    std::vector<std::size_t> open;  // leading edges without a trailing edge yet, latest last
+    for (auto& entry : edges) {
+      auto& v = entry.second;
+      // At the same time a leading edge comes before a trailing edge; equal edges keep the order of the words.
+      std::stable_sort(v.begin(), v.end(), [](const Edge& x, const Edge& y) {
+        return x.time != y.time ? x.time < y.time : (x.leading && !y.leading);
+      });
+      open.clear();
+      for (const Edge& e : v) {
+        if (e.leading) {
+          open.push_back(e.word);
+          ++(fKeep[e.word] ? result.leadingKept : result.leadingDropped);
+        } else if (open.empty()) {
+          fKeep[e.word] = 0;
+          ++result.trailingDropped;
+        } else {
+          fKeep[e.word] = fKeep[open.back()];
+          open.pop_back();
+          ++(fKeep[e.word] ? result.trailingKept : result.trailingDropped);
+        }
+      }
     }
   }
   // 3. Copy with the kept words; every header length counts the header itself.

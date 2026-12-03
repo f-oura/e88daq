@@ -84,9 +84,11 @@ because of the coincidence are written **rewritten**: the SC and MRPC hits that 
 
 - Pairs are made as in the decision, with `sc_pair_window` and `mrpc_pair_window`, in every SC and MRPC counter of the time frame,
   whether or not the pair is part of the SC-MRPC coincidence. A leading edge of an SC or MRPC counter side that is in no pair is
-  removed, and so is the trailing edge of the same channel that follows it in the data; a trailing edge with no leading edge before
-  it in the time frame is removed too. (The HR-TDC words of the 2026Nov data carry the ToT in the leading word and have no
-  trailing words; the rule is there for data that do.)
+  removed, and so is the trailing edge of the same channel that belongs to it. The words of a frame are not in time order (the
+  firmware without ToT writes the leading edges of a channel first and its trailing edges after them), so the edges of a channel
+  are put in time order first, and a trailing edge goes with the latest leading edge before it that has no trailing edge yet. A
+  trailing edge with no leading edge before it in the time frame is removed too. Edges in a heartbeat frame without a heartbeat
+  word cannot be placed in time and are kept.
 - Everything else is kept: the hits of the other detectors, the heartbeat delimiters and every header (their lengths are
   recomputed). The board's byte counts in the second delimiter still describe the original frame.
 - The prescaled time frames (the unbiased sample), and time frames that cannot be parsed, are written whole.
