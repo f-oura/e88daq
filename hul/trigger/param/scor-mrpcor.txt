@@ -74,7 +74,7 @@ RGN2A::WIDTH_FAC_SCAT		10	#  0-127
 RGN2A::WIDTH_TOF_SCAT		10	#  0-127
 RGN2A::WIDTH_LAC_SCAT		10	#  0-127
 RGN2A::WIDTH_WC_SCAT		10	#  0-127
-RGN2A::WIDTH_M2D1_SCAT		10	#  0-127
+RGN2A::WIDTH_M2D1_SCAT		50	#  0-127
 RGN2A::WIDTH_M2D2_SCAT		10	#  0-127
 RGN2A::WIDTH_M3D_SCAT		10	#  0-127
 RGN2A::WIDTH_OTHER3_SCAT	10	#  0-127
@@ -86,7 +86,7 @@ RGN2A::COIN_FAC			2	#  0: Veto,  1: On,  2: Off
 RGN2A::COIN_TOF			2	#  0: Veto,  1: On,  2: Off
 RGN2A::COIN_LAC			2	#  0: Veto,  1: On,  2: Off
 RGN2A::COIN_WC			2	#  0: Veto,  1: On,  2: Off
-RGN2A::COIN_M2D1		2	#  0: Veto,  1: On,  2: Off
+RGN2A::COIN_M2D1		1	#  0: Veto,  1: On,  2: Off
 RGN2A::COIN_M2D2		2	#  0: Veto,  1: On,  2: Off
 RGN2A::COIN_M3D			2	#  0: Veto,  1: On,  2: Off
 RGN2A::COIN_OTHER3		2	#  0: Veto,  1: On,  2: Off
