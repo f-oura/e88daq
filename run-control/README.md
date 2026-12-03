@@ -63,6 +63,10 @@ named in the configuration is not set, and warns when a firmware version is not 
   When no session is running, the **Prepare boards** button runs `SESSION_PREPARE_COMMAND` (normally `daqctl.py prepare`) with
   the same checks, in a new `<date>-prepare` directory, and shows its result and the boards that are not READY (also as
   `prepare.json`). No session can start while it runs. Without `SESSION_PREPARE_COMMAND` the button is not shown.
+- The session page refreshes itself: every 3 seconds it reads `page-state.json` (a signature of the session and prepare state, and the run
+  number to propose). When a session or a prepare starts, becomes ready, or ends, the page is reloaded. The proposed run number is updated
+  while the operator has not edited the field; a hand-edited number is never overwritten (a hint shows the latest proposal). A start that
+  accepted a proposal which is no longer the latest is refused, so a page left open cannot start a run with a number that was used meanwhile.
 - The run number is given explicitly; the page proposes the latest used run number plus one. A run counts as used whether or not it saved a data file: the run files, the run list entries and the post-run records of the session directories are all searched, and a session that was started but never ran uses no number. The data file is `runXXXXXX.dat` (six digits) in the storage directory, and an existing file is never overwritten.
 - `<new-dir>` must not exist. `report.json` there records the result, every command, and every response.
 - Any unexpected response stops the action. Nothing is retried, reset, or repaired automatically.

@@ -229,8 +229,19 @@ class Sessions:
         """The run number to propose when a session starts: the latest used run number plus one."""
         return max(self.used_run_numbers(), default=0) + 1
 
-    def start(self, run_number, no_file=False):
+    def page_state(self):
+        """What the session page polls: a signature that changes when the page itself must be redrawn (a session or
+        a prepare starts, becomes ready, or ends), and the run number to propose now."""
+        s, p = self.state(), self.prepare_state()
+        signature = json.dumps([bool(s.get('running')), bool(s.get('controller_up')), s.get('pid'), s.get('ended'),
+                                bool(p.get('running')), p.get('pid'), p.get('ended')])
+        return {'signature': signature, 'next_run_number': self.next_run_number()}
+
+    def start(self, run_number, no_file=False, proposed=None):
         with self.lock:
+            if proposed is not None and run_number == proposed and self.next_run_number() != proposed:
+                raise ValueError(f'run {proposed} was proposed but the latest used run number changed (now propose '
+                                 f'{self.next_run_number()}); check the run number and start again')
             if self.state().get('running'):
                 raise ValueError('a session is already running')
             if self.prepare_state().get('running'):
@@ -376,7 +387,37 @@ Press END PROCESS in the controller to finish a session.</p>
 </body></html>"""
 
 
+SCRIPT = '''<script>
+(function () {
+  var signature = __SIGNATURE__, edited = false;
+  var input = document.getElementById('run_number'), proposed = document.getElementById('proposed');
+  var hint = document.getElementById('run-hint');
+  if (input) input.addEventListener('input', function () { edited = true; });
+  function tick() {
+    fetch('page-state.json', {cache: 'no-store'}).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+      if (!j) return;
+      if (j.signature !== signature) { location.reload(); return; }
+      if (!input) return;
+      if (!edited) { input.value = j.next_run_number; proposed.value = j.next_run_number; hint.textContent = ''; }
+      else if (String(j.next_run_number) !== input.value) hint.textContent = 'Latest proposal: ' + j.next_run_number;
+      else hint.textContent = '';
+    }).catch(function () {});  // keep the page as it is while the server cannot be reached
+  }
+  setInterval(tick, 3000);
+})();
+</script>'''
+
+
+def with_script(sessions, page):
+    signature = json.dumps(sessions.page_state()['signature'])
+    return page.replace('</body>', SCRIPT.replace('__SIGNATURE__', signature) + '\n</body>')
+
+
 def render(sessions, message=''):
+    return with_script(sessions, render_page(sessions, message))
+
+
+def render_page(sessions, message=''):
     s = sessions.state()
     esc = html.escape
     parts = []
@@ -428,8 +469,10 @@ def render(sessions, message=''):
 <button type="submit">Prepare boards</button>
 <span class="muted">Initializes the HR-TDC boards that are not READY (needed after a power cycle or when a session
 says "prepare required"). Boards that are READY are not touched.</span>{done}</form>''')
+        proposed = sessions.next_run_number()
         parts.append(f'''<form class="box" method="post" action="start">
-<label>Run number <input type="number" name="run_number" min="1" max="999999" required value="{sessions.next_run_number()}"></label>
+<label>Run number <input type="number" id="run_number" name="run_number" min="1" max="999999" required value="{proposed}"></label>
+<input type="hidden" id="proposed" name="proposed" value="{proposed}"> <span id="run-hint" class="muted"></span>
 <p><label><input type="checkbox" name="no_file" value="1"> Do not write data files (the online analyzer reads the data stream; no side-output filters)</label></p>
 <button type="submit">Start session</button></form>''')
     return PAGE.format(refresh=refresh, body='\n'.join(parts))
@@ -455,6 +498,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, render(self.sessions))
         elif path == '/status.json':
             self.send(200, json.dumps(self.sessions.state()), 'application/json')
+        elif path == '/page-state.json':
+            self.send(200, json.dumps(self.sessions.page_state()), 'application/json')
         elif path == '/prepare.json':
             self.send(200, json.dumps(self.sessions.prepare_state()), 'application/json')
         elif path == '/recording.json':
@@ -501,7 +546,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, json.dumps(result), 'application/json')
         try:
             run_number = int(form.get('run_number', [''])[0])
-            self.sessions.start(run_number, form.get('no_file', [''])[0] == '1')
+            proposed = form.get('proposed', [''])[0]
+            self.sessions.start(run_number, form.get('no_file', [''])[0] == '1',
+                                int(proposed) if proposed.isdigit() else None)
         except (ValueError, OSError) as exc:
             return self.send(409, render(self.sessions, f'Not started: {exc}'))
         self.send(303, '', headers=[('Location', './')])

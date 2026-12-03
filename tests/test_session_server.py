@@ -299,5 +299,44 @@ class NextRunNumberTests(unittest.TestCase):
             self.assertIn('value="32"', m.render(s))
 
 
+class AutoRefreshTests(unittest.TestCase):
+    def test_page_state_changes_with_the_session(self):
+        with tempfile.TemporaryDirectory() as d:
+            s, out = ControllerApiTests.session(None, d)
+            try:
+                first = s.page_state()
+                self.assertEqual(s.page_state()['signature'], first['signature'])  # nothing happened: same page
+                self.assertEqual(first['next_run_number'], 1)  # a started session without RUN uses no number
+                (pathlib.Path(d, 'data', 'runlist')).mkdir()
+                (pathlib.Path(d, 'data', 'runlist', 'run000040.yaml')).write_text('run: {}\n')
+                after = s.page_state()
+                self.assertEqual(after['signature'], first['signature'])  # a new run alone does not redraw the page
+                self.assertEqual(after['next_run_number'], 41)
+            finally:
+                s.proc.kill(); s.proc.wait()
+            time.sleep(0.2)
+            self.assertNotEqual(s.page_state()['signature'], first['signature'])  # the session ended
+
+    def test_page_carries_the_signature_and_the_script(self):
+        with tempfile.TemporaryDirectory() as d:
+            s = NextRunNumberTests.sessions(d)
+            page = m.render(s)
+            self.assertIn('page-state.json', page)
+            self.assertIn(json.dumps(s.page_state()['signature']), page)
+            self.assertIn('name="proposed" value="1"', page)
+            self.assertEqual(page.count('</body>'), 1)
+
+    def test_stale_proposal_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            s = NextRunNumberTests.sessions(d)
+            pathlib.Path(d, 'data', 'run000005.dat').write_bytes(b'x')  # another session ran after the page was drawn
+            with patch.object(m, 'busy_processes', return_value=[]), patch.object(m, 'listening', return_value=False):
+                with self.assertRaises(ValueError) as e:
+                    s.start(5 + 0, proposed=5)  # accepted the proposal 5, now 6
+                self.assertIn('now propose 6', str(e.exception))
+                s.start(9, proposed=5)  # a number typed by hand is the operator's decision
+            s.proc.kill(); s.proc.wait()
+
+
 if __name__ == '__main__':
     unittest.main()
