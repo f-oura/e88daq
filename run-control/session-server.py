@@ -194,9 +194,40 @@ class Sessions:
                                     'command': command}) + '\n')
         return proc
 
+    def used_run_numbers(self):
+        """Run numbers that were actually run, whether or not a data file was written.
+
+        Sources: run files (runNNNNNN.dat), run list entries (runlist/runNNNNNN.yaml, written at every RUN, also
+        without a data file), and the post-run records of the session directories (hooks.jsonl). A session that
+        was started but never pressed RUN uses no number.
+        """
+        used = set()
+        for path, pattern in ((self.data, r'run(\d{6})\.dat'), (self.data / 'runlist', r'run(\d{6})\.yaml')):
+            try:
+                names = os.listdir(path)
+            except OSError:
+                continue
+            used.update(int(m.group(1)) for name in names if (m := re.fullmatch(pattern, name)))
+        for path in self.base.glob('*/timeframe/hooks.jsonl'):
+            try:
+                lines = path.read_text(errors='replace').splitlines()
+            except OSError:
+                continue
+            for line in lines:
+                if '"post-run"' not in line:
+                    continue
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                number = entry.get('run_number') if isinstance(entry, dict) and entry.get('event') == 'post-run' else None
+                if isinstance(number, int) and not isinstance(number, bool) and number > 0:
+                    used.add(number)
+        return used
+
     def next_run_number(self):
-        numbers = [int(m.group(1)) for p in self.data.glob('run*.dat') if (m := re.fullmatch(r'run(\d{6})\.dat', p.name))]
-        return max(numbers, default=0) + 1
+        """The run number to propose when a session starts: the latest used run number plus one."""
+        return max(self.used_run_numbers(), default=0) + 1
 
     def start(self, run_number, no_file=False):
         with self.lock:

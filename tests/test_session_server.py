@@ -236,5 +236,68 @@ class RunCommentTests(unittest.TestCase):
             self.assertFalse(s.get_comment()['available'])
 
 
+class NextRunNumberTests(unittest.TestCase):
+    @staticmethod
+    def sessions(d):
+        env = {'SESSION_OUT_BASE': f'{d}/out', 'SESSION_DATA_DIR': f'{d}/data', 'SESSION_WEBCTL': '127.0.0.1:1',
+               'SESSION_COMMAND': 'true'}
+        pathlib.Path(f'{d}/data').mkdir()
+        return m.Sessions(env, None)
+
+    @staticmethod
+    def hooks(d, name, rows):
+        path = pathlib.Path(d, 'out', name, 'timeframe')
+        path.mkdir(parents=True)
+        (path / 'hooks.jsonl').write_text(''.join((r if isinstance(r, str) else json.dumps(r)) + '\n' for r in rows))
+
+    def test_nothing_used(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(self.sessions(d).next_run_number(), 1)
+
+    def test_run_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            s = self.sessions(d)
+            for name in ('run000003.dat', 'run000007_sc.dat', 'run000002.dat', 'notes.txt'):
+                pathlib.Path(d, 'data', name).write_bytes(b'x')  # the side output does not count
+            self.assertEqual(s.next_run_number(), 4)
+
+    def test_run_without_a_data_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            s = self.sessions(d)
+            pathlib.Path(d, 'data', 'run000024.dat').write_bytes(b'x')
+            (pathlib.Path(d, 'data') / 'runlist').mkdir()
+            (pathlib.Path(d, 'data') / 'runlist' / 'run000025.yaml').write_text('run: {}\n')
+            self.assertEqual(s.next_run_number(), 26)  # run 25 saved no data file
+
+    def test_post_run_records_of_the_sessions(self):
+        with tempfile.TemporaryDirectory() as d:
+            s = self.sessions(d)
+            pathlib.Path(d, 'data', 'run000010.dat').write_bytes(b'x')
+            self.hooks(d, '20260101-000000-run000010', [
+                {'event': 'pre-run', 'run_number': 99},   # nothing ran yet: not counted
+                {'event': 'post-run', 'run_number': 11},
+                {'event': 'post-run', 'run_number': 12, 'run_info_error': 'x'},
+                {'event': 'post-run', 'run_number': None},
+                {'event': 'post-run', 'run_number': True},
+                'not json "post-run"',
+            ])
+            self.assertEqual(s.next_run_number(), 13)
+
+    def test_session_started_without_run_uses_no_number(self):
+        with tempfile.TemporaryDirectory() as d:
+            s = self.sessions(d)
+            pathlib.Path(d, 'data', 'run000010.dat').write_bytes(b'x')
+            with open(s.base / 'sessions.jsonl', 'w') as f:
+                f.write(json.dumps({'run_number': 50, 'out': 'x', 'started': 1}) + '\n')
+            self.assertEqual(s.next_run_number(), 11)
+
+    def test_page_proposes_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            s = self.sessions(d)
+            (pathlib.Path(d, 'data') / 'runlist').mkdir()
+            (pathlib.Path(d, 'data') / 'runlist' / 'run000031.yaml').write_text('run: {}\n')
+            self.assertIn('value="32"', m.render(s))
+
+
 if __name__ == '__main__':
     unittest.main()
