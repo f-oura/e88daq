@@ -22,6 +22,8 @@ For the controller page of the running session (nestdaq/webctl/daq-webctl.html, 
   POST run-settings           kind (sc, sc-mrpc, sc-mrpc-pairs, trigger, prescale, off) and prescale (N) for the next RUN
   GET  run-comment.json       the run comment (run_info:run_comment in the session Redis), and the latest comment set
                               from the page in any session ("latest", from run-comments.jsonl)
+  GET  run-comments.json      the comments set from the page in all session directories, newest first
+                              ({comments: [{time, comment, session, run}], truncated})
   POST run-comment            set the run comment; the FileSink writes it into the header and trailer of the run file
                               at the next RUN, and the run hook records it in hooks.jsonl
 """
@@ -46,7 +48,31 @@ import redis_lite  # noqa: E402
 import run_settings  # noqa: E402
 
 COMMENT_KEY = 'run_info:run_comment'
+COMMENT_HISTORY_LIMIT = 500
 COMMENT_BYTES = 255  # the FileSink keeps 255 bytes (header and trailer field of 256 bytes)
+
+
+def comment_history(base, limit=COMMENT_HISTORY_LIMIT):
+    """Every comment set from the page (run-comments.jsonl of the session directories), newest first."""
+    entries = []
+    for path in Path(base).glob('*/run-comments.jsonl'):
+        session = path.parent.name
+        found = re.search(r'-run(\d+)$', session)
+        try:
+            lines = path.read_text().splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(entry, dict) and isinstance(entry.get('comment'), str) \
+                    and isinstance(entry.get('time'), (int, float)):
+                entries.append({'time': entry['time'], 'comment': entry['comment'], 'session': session,
+                                'run': int(found.group(1)) if found else None})
+    entries.sort(key=lambda e: e['time'], reverse=True)
+    return {'comments': entries[:limit], 'truncated': len(entries) > limit}
 
 
 def latest_entry(base, name):
@@ -535,6 +561,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, json.dumps(self.sessions.recording()), 'application/json')
         elif path == '/run-settings.json':
             self.send(200, json.dumps(self.sessions.get_settings()), 'application/json')
+        elif path == '/run-comments.json':
+            self.send(200, json.dumps(comment_history(self.sessions.base)), 'application/json')
         elif path == '/run-comment.json':
             self.send(200, json.dumps(self.sessions.get_comment()), 'application/json')
         else:

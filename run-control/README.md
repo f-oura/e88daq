@@ -57,7 +57,7 @@ named in the configuration is not set, and warns when a firmware version is not 
   saves data, and the newest run file and its size), `run-settings.json` / `run-settings` (the side-output filter for the next RUN;
   changes are logged in `run-settings.jsonl` of the session directory), and `run-comment.json` / `run-comment` (the run comment,
   one line of at most 255 bytes, used from the next RUN: the FileSink writes it into the header and trailer of the run file and
-  the run hook records it in `hooks.jsonl`; changes are logged in `run-comments.jsonl`). Both JSON answers also give `latest`, the
+  the run hook records it in `hooks.jsonl`; changes are logged in `run-comments.jsonl`). `run-comments.json` lists every comment set from the page in all session directories (newest first, at most 500, with the session and its run number) for the **COMMENTS...** window of the controller page, where a comment can be edited and an earlier one picked with **USE**. Both JSON answers also give `latest`, the
   newest entry of these logs over all session directories, for the LATEST buttons of the controller page. Before starting it checks that no session or other board-touching process is running and that the
   run file does not exist. The command it runs is set in `config/local/session.env` (template: `config/session.env.example`).
   When no session is running, the **Prepare boards** button runs `SESSION_PREPARE_COMMAND` (normally `daqctl.py prepare`) with

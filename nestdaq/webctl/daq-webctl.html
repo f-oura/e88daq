@@ -187,6 +187,15 @@
         #recording.unknown { background: #eee; border-color: #999; color: #333; }
         #run-comment { width: 420px; font-weight: 700; }
         #comment-current { font-size: 12px; margin-top: 4px; }
+        #comment-dialog { width: min(900px, 94vw); border: 2px solid #999; border-radius: 6px; padding: 12px 16px; }
+        #comment-dialog::backdrop { background: rgba(0, 0, 0, 0.35); }
+        #comment-dialog h3 { margin: 0 0 8px; }
+        #comment-dialog-input { width: 100%; box-sizing: border-box; font-weight: 700; }
+        #comment-history { max-height: 50vh; overflow-y: auto; margin-top: 8px; border: 1px solid #ccc; }
+        #comment-history table { width: 100%; border-collapse: collapse; font-size: 12px; }
+        #comment-history th, #comment-history td { padding: 3px 6px; border-bottom: 1px solid #eee; text-align: left; vertical-align: top; }
+        #comment-history th { position: sticky; top: 0; background: #f4f4f4; }
+        #comment-history td.comment { word-break: break-all; font-weight: 700; }
         #filter-card select, #filter-card input[type=number] { font-size: 12px; font-weight: 800; padding: 3px; width: auto; }
         #filter-card input[type=number] { width: 90px; }
         
@@ -242,8 +251,25 @@
                     <input type="submit" id="run-comment-set" value="SET"/>
                     <input type="button" id="run-comment-latest" value="LATEST" onclick="UseLatestComment()"
                            title="Fill in the comment set most recently (in this or an earlier session); then press SET"/>
+                    <input type="button" id="comment-open" value="COMMENTS..." onclick="OpenCommentWindow()"
+                           title="Open a window to edit the comment and to look through the comments of earlier runs"/>
                     <span id="comment-message"></span>
                 </form>
+                <dialog id="comment-dialog">
+                    <h3>Run comment</h3>
+                    <form onsubmit="return ApplyDialogComment()">
+                        <input type="text" id="comment-dialog-input" maxlength="255" placeholder="written into the run file at the next RUN"/>
+                        <div class="flex-row" style="margin-top: 6px;">
+                            <input type="submit" id="comment-dialog-set" value="SET"/>
+                            <input type="button" value="CLOSE" onclick="document.getElementById('comment-dialog').close()"/>
+                            <span id="comment-dialog-message"></span>
+                        </div>
+                    </form>
+                    <h3 style="margin-top: 12px;">Earlier comments</h3>
+                    <input type="text" id="comment-history-filter" placeholder="search comments, run numbers or dates"
+                           oninput="ShowCommentHistory()" style="width: 100%; box-sizing: border-box;"/>
+                    <div id="comment-history">Loading...</div>
+                </dialog>
                 <div id="comment-current">Comment for the next RUN: </div>
 
                 <div class="run-monitor">
@@ -694,6 +720,68 @@
                     if (ok) { commentEdited = false; ShowRunComment(j); }
                 })
                 .catch(e => { msg.innerHTML = 'Not set: ' + EscapeHtml(e); });
+            return false;
+        }
+
+        // Comment window: edit the comment and look through the comments of earlier runs.
+        let commentHistory = [];
+
+        function OpenCommentWindow() {
+            const dialog = document.getElementById('comment-dialog');
+            document.getElementById('comment-dialog-input').value = document.getElementById('run-comment').value;
+            document.getElementById('comment-dialog-message').textContent = '';
+            document.getElementById('comment-history-filter').value = '';
+            document.getElementById('comment-history').textContent = 'Loading...';
+            if (!dialog.open) dialog.showModal();
+            LoadCommentHistory();
+        }
+
+        function LoadCommentHistory() {
+            fetch('session/run-comments.json', { cache: 'no-store' })
+                .then(r => r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status)))
+                .then(j => { commentHistory = j.comments || []; ShowCommentHistory(j.truncated); })
+                .catch(e => { document.getElementById('comment-history').textContent = 'Cannot read the history: ' + e.message; });
+        }
+
+        function ShowCommentHistory(truncated) {
+            const words = document.getElementById('comment-history-filter').value.toLowerCase().split(/\s+/).filter(Boolean);
+            const rows = commentHistory.filter(e => {
+                const text = [e.comment, e.session, e.run === null ? '' : 'run' + e.run, TimeText(e.time)].join(' ').toLowerCase();
+                return words.every(w => text.includes(w));
+            });
+            const box = document.getElementById('comment-history');
+            if (!rows.length) { box.textContent = commentHistory.length ? 'No comment matches.' : 'No comment has been set yet.'; return; }
+            box.innerHTML = '<table><tr><th>Time</th><th>Run</th><th>Comment</th><th></th></tr>' + rows.map(e =>
+                '<tr><td>' + EscapeHtml(TimeText(e.time)) + '</td><td>' + (e.run === null ? '' : e.run) + '</td><td class="comment">' +
+                (e.comment ? EscapeHtml(e.comment) : '<i>(empty)</i>') + '</td><td><input type="button" value="USE" data-index="' +
+                commentHistory.indexOf(e) + '" onclick="UseHistoryComment(this)"/></td></tr>').join('') + '</table>' +
+                (truncated ? '<p style="margin:4px 6px;">Only the newest comments are listed.</p>' : '');
+        }
+
+        function UseHistoryComment(button) {
+            const entry = commentHistory[Number(button.dataset.index)];
+            if (!entry) return;
+            const input = document.getElementById('comment-dialog-input');
+            input.value = entry.comment;
+            document.getElementById('comment-dialog-message').textContent = 'Filled in: press SET to use it.';
+            input.focus();
+        }
+
+        function ApplyDialogComment() {
+            const msg = document.getElementById('comment-dialog-message');
+            const text = document.getElementById('comment-dialog-input').value;
+            fetch('session/run-comment', { method: 'POST', body: new URLSearchParams({ comment: text }) })
+                .then(r => r.json().then(j => ({ ok: r.ok, j })))
+                .then(({ ok, j }) => {
+                    msg.textContent = ok ? 'Set: used from the next RUN.' : 'Not set: ' + j.error;
+                    if (ok) {
+                        document.getElementById('run-comment').value = text;
+                        commentEdited = false;
+                        ShowRunComment(j);
+                        LoadCommentHistory();
+                    }
+                })
+                .catch(e => { msg.textContent = 'Not set: ' + e; });
             return false;
         }
 
