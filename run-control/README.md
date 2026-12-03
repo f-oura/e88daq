@@ -93,6 +93,17 @@ is touched. `--allow-untagged` starts a test anyway; `report.json` and every run
 list the problems. `status` and `prepare` are never refused. Replays are not refused either, but their entries record the release too.
 `run-timeframe-chain.py --live` applies the same check when it is started directly.
 
+## Run list index
+
+`python3 run-control/runlist-index.py DATA_DIR [--readme] [--force]` reads the run list entries under `DATA_DIR/runlist/` and writes
+`runlist/index.md` and `runlist/index.tsv`: one row per run with its type, trigger, boards, file, size and state. With `--readme` it also
+writes a `README.md` in `DATA_DIR` that explains the layout. Existing files are not replaced without `--force`. The index is not
+updated automatically; run it after a run or a session to refresh it.
+
+The script also checks the entries against the files and lists the problems at the end of the index: a run file that is missing, a size
+that differs from the entry, an entry saying there is no file while a file exists, a file without an entry, an entry that cannot be
+read, and runs that have other records (`runNNNNNN.*.yaml`) of the same run number.
+
 ## Run list entries
 
 Every RUN of a session creates `<data-dir>/runlist/runNNNNNN.yaml`, and every STOP completes it. The fields follow the run list
