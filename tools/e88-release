@@ -19,7 +19,7 @@ set -euo pipefail
 
 O=${E88_ROOT:-/opt/e88daq}
 PREFIX=${E88_PREFIX:-$O/prefix/nestdaq-prefix-eda7287}
-REPO=${E88_REPO:-https://github.com/f-oura/e88daq.git}
+REPO=${E88_REPO:-https://github.com/jparc-saphire/e88daq.git}
 UNIT=${E88_SESSION_UNIT:-e88-daq-session.service}
 SESSION_URL=${E88_SESSION_URL:-http://127.0.0.1:18079}
 NO_SERVICE=${E88_RELEASE_NO_SERVICE:-}      # set for tests: do not touch the service
